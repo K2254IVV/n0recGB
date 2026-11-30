@@ -44,6 +44,16 @@ jobs:
           cmake --build /tmp/n0rec-qt-build --parallel 2
           test -x /tmp/n0rec-qt-build/game
           test -x /tmp/n0rec-qt-build/game-runtime
+          # Strict static mode must not link the interpreter.
+          build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-static --target gb --no-interpreter
+          ! grep -q 'gb_interp.c' /tmp/n0rec-static/CMakeLists.txt
+          cmake -S /tmp/n0rec-static -B /tmp/n0rec-static-build -DN0REC_FRONTEND=headless
+          cmake --build /tmp/n0rec-static-build --parallel 2
+          # Embedded ROMs bypass the Qt6 picker entirely.
+          build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-embedded --target gb --embed-rom
+          ! grep -q 'Qt6' /tmp/n0rec-embedded/CMakeLists.txt
+          cmake -S /tmp/n0rec-embedded -B /tmp/n0rec-embedded-build -DN0REC_FRONTEND=headless
+          cmake --build /tmp/n0rec-embedded-build --parallel 2
 
       - name: Smoke-test NESRuntime and MASTER844 with synthetic NROM
         run: |
