@@ -834,7 +834,7 @@ int main(int argc, char **argv) {
         write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl, humanizer == "dragon1633", no_interpreter));
         if (!fs::exists(np) && !tpl.empty()) write_file(np, tpl);
     }
-    write_file(fs::path(out) / "gb_interp.c", emit_interp());
+    if (!no_interpreter) write_file(fs::path(out) / "gb_interp.c", emit_interp());
     write_file(fs::path(out) / "CMakeLists.txt", emit_cmake(embed, no_interpreter));
     if (embed) write_file(fs::path(out) / "rom_data.c", emit_rom_data(rom));
     if (!disasm.empty()) write_file(disasm, emit_disasm(rom, ins));
