@@ -10,11 +10,12 @@ cmake -S out -B out/b && cmake --build out/b               # по умолчан
 out/b/game                                                # Qt6 спросит ROM при первом запуске
 ```
 Фронтенд выбирается флагом CMake `-DN0REC_FRONTEND=`:
-* `qt6` (по умолчанию) — окно Qt6 + QtMultimedia: при первом запуске диалог «Choose a path to ROM…» (путь + Browse… + OK), ROM копируется рядом (`game.gb`), дальше запуск без аргументов. Несовпадающий сохранённый ROM обнаруживается по CRC32;
-* `sdl3` — SDL3, ROM аргументом командной строки;
+* Qt6 First Launch Menu — отдельная программа `n0rec-launcher`: выбирает ROM и запускает игру. Qt6 не участвует в игровом цикле;
+* `sdl3` (по умолчанию) — собственно игровой runtime: окно, ввод, звук и эмуляция. Запускается через Qt6 launcher либо напрямую с путём ROM;
+
 * `headless` — без окна, для тестов (`--frames N --ppm out.ppm --wav out.wav --press 350:S`).
 
-Важно: `n0rec-gb` всегда остаётся консольным инструментом. Выбор Qt6 происходит только при сборке сгенерированной игры; компиляция рекомпа не открывает GUI. Чтобы выбрать другой runtime: `cmake -S out -B out/b -DN0REC_FRONTEND=sdl3` или `-DN0REC_FRONTEND=headless`.
+Важно: `n0rec-gb` всегда остаётся консольным инструментом. Qt6 — отдельное стартовое меню, SDL3 — игровой runtime. Компиляция рекомпа не открывает GUI. По умолчанию собираются `game` (SDL3) и `n0rec-launcher` (Qt6). Для тестов без окна: `cmake -S out -B out/b -DN0REC_FRONTEND=headless`.
 
 **`--target gb`** — DMG-сборка (монохром, палитры из config.ini), **`--target gbc`** — Game Boy Color (цвет, если ROM его поддерживает; обычные GB-игры идут с DMG-палитрами). Без флага рекомпилятор не работает и подсказывает значение по заголовку ROM.
 
@@ -81,7 +82,7 @@ build/n0rec-romtool selftest
 * Serial transfer timing now follows the internal-clock path (normal speed and CGB fast mode). A non-blocking C callback can bridge completed bytes to a local/remote link peer. Set `N0REC_SERIAL_STDOUT=1` to opt into the old debug-console output when no peer is connected.
 * Camera backend ABI accepts one 128x112 luminance frame. This is an adapter boundary only: the MBC camera register/capture protocol is not yet implemented, so this alone does not make Pocket Camera games functional.
 * `gb_serial_set_exchange()` is the C ABI for a byte-level link peer; LAN transport and true bit-level clock synchronization are not implemented yet.
-* Qt6 is the default generated frontend; `n0rec-gb` itself remains CLI-only.
+* Qt6 is a separate first-launch menu (`n0rec-launcher`); SDL3 is the actual game runtime. The compiler remains CLI-only.
 
 ## DRAGON1633 / MASTER844
 
