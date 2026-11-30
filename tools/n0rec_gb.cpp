@@ -768,5 +768,6 @@ int main(int argc, char **argv) {
     if (!cfgfile.empty()) write_file(cfgfile, emit_cfg_dot(rom, ins));
     printf("'%s': cart=0x%02X банков=%d инструкций=%d crc32=%08X\n", rom.title.c_str(), rom.cart, rom.nbanks, (int)ins.size(), rom.crc);
     printf("проект: %s\n  cmake -S %s -B %s/build && cmake --build %s/build\n", out.c_str(), out.c_str(), out.c_str(), out.c_str());
+    if (!cfgfile.empty()) printf("CFG: %s\\n", cfgfile.c_str());
     return 0;
 }
