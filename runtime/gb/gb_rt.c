@@ -2,6 +2,7 @@
  * джойпад, прерывания, HDMA, double speed. Звук: apu.c. */
 #include "gb_rt.h"
 #include <string.h>
+#include <stdatomic.h>
 #include <time.h>
 #include "config.h"
 
@@ -20,10 +21,17 @@ static size_t rom_size;
 static uint32_t nbanks;
 static uint8_t *cram;
 static uint32_t cram_size;
-static int mbc;                 /* 0 нет, 1, 3, 5 */
+static int mbc;                 /* 0 none, 1, 2, 3, 5 */
+static uint8_t mbc2_ram[512];
 static int has_battery;
 static uint8_t cram_en;
 static uint32_t cram_bank, mbc1_lo = 1, mbc1_hi, mbc1_mode;
+static int serial_countdown, serial_bits;
+static gb_serial_exchange_fn serial_exchange;
+static void *serial_exchange_user;
+static uint8_t camera_luma[128 * 112];
+static int camera_frame_ready;
+static atomic_flag camera_lock = ATOMIC_FLAG_INIT;
 static uint32_t rom_off1 = 0x4000;
 static char sav_path[1024];
 
@@ -74,7 +82,7 @@ static int hdma_blocks, hdma_active;
 static void update_banks(void) {
     uint32_t b;
     if (mbc == 1) b = (mbc1_hi << 5) | mbc1_lo;
-    else if (mbc == 3) b = mbc1_lo;
+    else if (mbc == 2 || mbc == 3) b = mbc1_lo;
     else if (mbc == 5) b = (mbc1_hi << 8) | mbc1_lo;
     else b = 1;
     b &= nbanks - 1;
@@ -90,16 +98,17 @@ int gb_load_rom_mem(const uint8_t *data, size_t size, const char *sav) {
     memcpy(rom, data, size);
     if (size < 0x150) return 0;
     uint8_t t = rom[0x147];
-    mbc = (t >= 1 && t <= 3) ? 1 : (t >= 0x0F && t <= 0x13) ? 3 : (t >= 0x19 && t <= 0x1E) ? 5 : 0;
+    mbc = (t >= 1 && t <= 3) ? 1 : (t == 5 || t == 6) ? 2 : (t >= 0x0F && t <= 0x13) ? 3 : (t >= 0x19 && t <= 0x1E) ? 5 : 0;
     has_battery = (t == 3 || t == 6 || t == 9 || t == 0x0D || t == 0x0F || t == 0x10 || t == 0x13 || t == 0x1B || t == 0x1E);
     static const uint32_t rs[6] = {0, 0, 0x2000, 0x8000, 0x20000, 0x10000};
-    cram_size = rom[0x149] < 6 ? rs[rom[0x149]] : 0;
+    cram_size = mbc == 2 ? 512 : (rom[0x149] < 6 ? rs[rom[0x149]] : 0);
     if (mbc == 1 || mbc == 3 || mbc == 5) { if (!cram_size && (t == 2 || t == 3)) cram_size = 0x2000; }
     cram = calloc(1, cram_size ? cram_size : 1);
+    memset(mbc2_ram, 0x0F, sizeof mbc2_ram);
     snprintf(sav_path, sizeof sav_path, "%s", sav);
     if (has_battery && cram_size) {
         FILE *s = fopen(sav_path, "rb");
-        if (s) { size_t n = fread(cram, 1, cram_size, s); (void)n; fclose(s); }
+        if (s) { size_t n = fread(mbc == 2 ? mbc2_ram : cram, 1, cram_size, s); (void)n; fclose(s); }
     }
     /* цель задаётся при рекомпиляции (--target gb|gbc): GBC-режим только для gbc-цели и ROM с флагом CGB */
     gb_cgb = GEN_TARGET_CGB && (rom[0x143] & 0x80);
@@ -296,6 +305,17 @@ static int half;
 
 void gb_tick(int cyc) {
     for (int i = 0; i < cyc; i += 4) {
+        if ((SC & 0x81) == 0x81 && serial_countdown > 0) {
+            serial_countdown -= 4;
+            if (serial_countdown <= 0) {
+                serial_bits++;
+                if (serial_bits >= 8) {
+                    uint8_t incoming = serial_exchange ? serial_exchange(SB, serial_exchange_user) : 0xFF;
+                    if (!serial_exchange && getenv("N0REC_SERIAL_STDOUT")) { putchar(SB); fflush(stdout); }
+                    SB = incoming; SC &= (uint8_t)~0x80; IFR |= 8; serial_bits = 0;
+                } else serial_countdown = (gb_cgb && (SC & 2)) ? 16 : 512;
+            }
+        }
         uint16_t old = sysclk;
         sysclk += 4;
         uint16_t fsm = dbl ? 0x2000 : 0x1000;
@@ -363,12 +383,12 @@ static uint8_t io_rd(uint16_t a) {
         if (!(joyp_sel & 0x20)) v &= ~keys_btn;
         return v;
     }
-    case 0xFF01: return SB;
-    case 0xFF02: return SC | 0x7E;
     case 0xFF04: return sysclk >> 8;
     case 0xFF05: return TIMA;
     case 0xFF06: return TMA;
     case 0xFF07: return TAC | 0xF8;
+    case 0xFF01: return SB;
+    case 0xFF02: return (uint8_t)(SC | (gb_cgb ? 0x7C : 0x7E));
     case 0xFF0F: return IFR | 0xE0;
     case 0xFF40: return LCDC;
     case 0xFF41: return 0x80 | (STAT & 0x78) | (LY == LYC ? 4 : 0) | ((LCDC & 0x80) ? ppu_mode : 0);
@@ -407,6 +427,7 @@ uint8_t rd(uint16_t a) {
     case 4: case 5: case 6: case 7: return rom[rom_off1 + (a & 0x3FFF)];
     case 8: case 9: return vram[vbk][a & 0x1FFF];
     case 0xA: case 0xB:
+        if (mbc == 2) return cram_en ? (uint8_t)(0xF0 | (mbc2_ram[a & 0x01FF] & 0x0F)) : 0xFF;
         if (cram_en && rtc_sel) return rtc_latched[rtc_sel - 8];
         if (cram_en && cram_size) return cram[((cram_bank << 13) | (a & 0x1FFF)) % cram_size];
         return 0xFF;
@@ -426,11 +447,8 @@ static void io_wr(uint16_t a, uint8_t v) {
     case 0xFF00: joyp_sel = v & 0x30; break;
     case 0xFF01: SB = v; break;
     case 0xFF02:
-        SC = v;
-        if ((v & 0x81) == 0x81) {
-            putchar(SB); fflush(stdout);
-            SB = 0xFF; SC &= 0x7F; IFR |= 8;
-        }
+        SC = (uint8_t)(v & (gb_cgb ? 0x83 : 0x81));
+        if (SC & 0x80) { serial_bits = 0; serial_countdown = (gb_cgb && (SC & 2)) ? 16 : 512; }
         break;
     case 0xFF04:
         if ((TAC & 4) && (sysclk & tmask[TAC & 3])) tima_inc();
@@ -495,10 +513,12 @@ static void io_wr(uint16_t a, uint8_t v) {
 void wr(uint16_t a, uint8_t v) {
     switch (a >> 12) {
     case 0: case 1:
-        if (mbc) cram_en = (v & 0x0F) == 0x0A;
+        if (mbc == 2) { if (!(a & 0x0100)) cram_en = (v & 0x0F) == 0x0A; }
+        else if (mbc) cram_en = (v & 0x0F) == 0x0A;
         return;
     case 2: case 3:
-        if (mbc == 1) { mbc1_lo = v & 0x1F; if (!mbc1_lo) mbc1_lo = 1; }
+        if (mbc == 2) { if (a & 0x0100) { mbc1_lo = v & 0x0F; if (!mbc1_lo) mbc1_lo = 1; } }
+        else if (mbc == 1) { mbc1_lo = v & 0x1F; if (!mbc1_lo) mbc1_lo = 1; }
         else if (mbc == 3) { mbc1_lo = v & 0x7F; if (!mbc1_lo) mbc1_lo = 1; }
         else if (mbc == 5) { if (a < 0x3000) mbc1_lo = v; else mbc1_hi = v & 1; }
         else return;
@@ -518,6 +538,7 @@ void wr(uint16_t a, uint8_t v) {
         return;
     case 8: case 9: vram[vbk][a & 0x1FFF] = v; return;
     case 0xA: case 0xB:
+        if (mbc == 2) { if (cram_en) mbc2_ram[a & 0x01FF] = v & 0x0F; return; }
         if (cram_en && rtc_sel) { rtc_write(rtc_sel - 8, v); return; }
         if (cram_en && cram_size) cram[((cram_bank << 13) | (a & 0x1FFF)) % cram_size] = v;
         return;
@@ -534,6 +555,7 @@ void wr(uint16_t a, uint8_t v) {
 
 /* ---------- старт / завершение ---------- */
 void gb_reset(void) {
+    serial_countdown = serial_bits = 0; SC = 0; SB = 0; camera_frame_ready = 0;
     if (gb_cgb) { RA = 0x11; FZ = 1; FN = 0; FH = 0; FC = 0; RB = 0x00; RC = 0x00; RD = 0xFF; RE = 0x56; RH = 0x00; RL = 0x0D; }
     else { RA = 0x01; FZ = 1; FN = 0; FH = 1; FC = 1; RB = 0x00; RC = 0x13; RD = 0x00; RE = 0xD8; RH = 0x01; RL = 0x4D; }
     SP = 0xFFFE; PC = 0x0100; IME = 0; ei_pend = 0;
@@ -557,7 +579,8 @@ void gb_save(void) {
     if (has_battery && cram_size) {
         FILE *s = fopen(sav_path, "wb");
         if (s) {
-            fwrite(cram, 1, cram_size, s);
+            if (mbc == 2) fwrite(mbc2_ram, 1, sizeof mbc2_ram, s);
+            else fwrite(cram, 1, cram_size, s);
             if (has_rtc) {
                 uint8_t hf = (uint8_t)rtc_halt, cf = (uint8_t)rtc_carry;
                 fwrite(&rtc_zero, 8, 1, s); fwrite(&rtc_halt_secs, 8, 1, s); fwrite(&hf, 1, 1, s); fwrite(&cf, 1, 1, s);
@@ -592,4 +615,21 @@ uint32_t gb_rom_crc32(void) {
     uint32_t c = 0xFFFFFFFFu;
     for (size_t i = 0; i < rom_size; i++) c = crc_table[(c ^ rom[i]) & 255] ^ (c >> 8);
     return c ^ 0xFFFFFFFFu;
+}
+
+/* Optional peripheral bridges. Callbacks run on the emulation thread and must not block. */
+void gb_serial_set_exchange(gb_serial_exchange_fn fn, void *user) { serial_exchange = fn; serial_exchange_user = user; }
+void gb_camera_submit_luma(const uint8_t *pixels, size_t size) {
+    while (atomic_flag_test_and_set_explicit(&camera_lock, memory_order_acquire)) {}
+    if (!pixels || size != sizeof camera_luma) camera_frame_ready = 0;
+    else { memcpy(camera_luma, pixels, sizeof camera_luma); camera_frame_ready = 1; }
+    atomic_flag_clear_explicit(&camera_lock, memory_order_release);
+}
+int gb_camera_take_luma(uint8_t *out, size_t size) {
+    if (!out || size < sizeof camera_luma) return 0;
+    while (atomic_flag_test_and_set_explicit(&camera_lock, memory_order_acquire)) {}
+    int ready = camera_frame_ready;
+    if (ready) { memcpy(out, camera_luma, sizeof camera_luma); camera_frame_ready = 0; }
+    atomic_flag_clear_explicit(&camera_lock, memory_order_release);
+    return ready;
 }

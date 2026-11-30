@@ -291,8 +291,28 @@ int main(int argc, char **argv) {
     if (!gb_load_rom_mem(GEN_ROM_DATA, GEN_ROM_SIZE, savPath.toUtf8().constData())) return 1;
 #else
     QString romPath = dir + "/game.gb";
-    if (!presetRom.isEmpty() || !QFile::exists(romPath))
+    if (!presetRom.isEmpty()) {
         if (!pick_rom(romPath, presetRom)) return 0;
+    } else if (!QFile::exists(romPath)) {
+        // First launch: no local image yet, so the Qt ROM chooser is mandatory.
+        if (!pick_rom(romPath, QString())) return 0;
+    } else {
+        // Do not silently run a stale ROM left by another build in this folder.
+        QFile existing(romPath);
+        bool validExisting = existing.open(QIODevice::ReadOnly);
+        QByteArray existingData = validExisting ? existing.readAll() : QByteArray();
+        if (validExisting) existing.close();
+        if (!validExisting || crc32_of(existingData) != GEN_ROM_CRC32) {
+            const auto answer = QMessageBox::question(nullptr, "N0Rec",
+                QObject::tr("The saved game.gb does not match this recompile. Choose the correct ROM now?"));
+            if (answer == QMessageBox::Yes) {
+                if (!pick_rom(romPath, QString())) return 0;
+            } else if (!validExisting) {
+                QMessageBox::critical(nullptr, "N0Rec", QObject::tr("Cannot read the saved ROM."));
+                return 1;
+            }
+        }
+    }
     QFile rf(romPath);
     if (!rf.open(QIODevice::ReadOnly)) { QMessageBox::critical(nullptr, "N0Rec", QObject::tr("Не могу прочитать %1").arg(romPath)); return 1; }
     QByteArray rom = rf.readAll();

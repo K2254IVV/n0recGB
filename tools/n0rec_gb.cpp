@@ -292,11 +292,12 @@ static string lab(int b, int a) { return F("L%02X_%04X", b, a); }
 
 static int g_target_cgb = 0;
 
-static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads) {
+static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads, bool no_interpreter) {
     string o;
     auto w = [&](const string &s) { o += s; o += '\n'; };
     w("/* Сгенерировано n0rec-gb - не править руками. */");
     w("#include \"gb_rt.h\"");
+    if (no_interpreter) { w("#include <stdio.h>"); w("#include <stdlib.h>"); }
     w(F("const uint32_t GEN_ROM_CRC32 = 0x%08Xu;", rom.crc));
     w(F("const int GEN_TARGET_CGB = %d;", g_target_cgb));
     w(F("const char *const GEN_ROM_TITLE = \"%s\";", rom.title.c_str()));
@@ -307,7 +308,8 @@ static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &ins, const s
     w("dispatch:;");
     w("    switch (GB_KEY(pc)) {");
     for (auto &kv : ins) w(F("    case 0x%02X%04Xu: goto %s;", kv.second.bank, kv.second.addr, lab(kv.second.bank, kv.second.addr).c_str()));
-    w("    default: PC = pc; gb_interp_step(); pc = PC; goto dispatch;");
+    if (no_interpreter) w("    default: fprintf(stderr, \"N0Rec strict static mode: unresolved PC=%04X\\n\", (unsigned)pc); abort();");
+    else w("    default: PC = pc; gb_interp_step(); pc = PC; goto dispatch;");
     w("    }");
     std::set<uint32_t> after_ei;
     for (auto it = ins.begin(); it != ins.end(); ++it) {
@@ -387,7 +389,7 @@ static string loc_name(const Names &nm, int b, int a) {
 }
 
 static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads,
-                               const std::vector<uint32_t> &entry_keys, const Names &nm, string *names_tpl) {
+                               const std::vector<uint32_t> &entry_keys, const Names &nm, string *names_tpl, bool dragon1633, bool no_interpreter) {
     // 1) корни функций: точки входа + цели CALL/RST
     std::set<uint32_t> roots;
     for (uint32_t k : entry_keys) if (ins.count(k)) roots.insert(k);
@@ -445,6 +447,56 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
     }
     std::map<uint32_t, std::vector<uint32_t>> nodes; // root -> узлы по порядку
     for (auto &kv : ins) if (owner.count(kv.first)) nodes[owner[kv.first]].push_back(kv.first);
+    // DRAGON1633: conservative hardware-aware routine classifier.
+    // Register clusters are scored independently; user-provided symbols always win.
+    Names human_names = nm;
+    if (dragon1633) {
+        struct Rule { const char *name; std::vector<const char *> regs; int threshold; };
+        const std::vector<Rule> rules = {
+            {"joypad_read", {"0xFF00"}, 2},
+            {"serial_transfer", {"0xFF01", "0xFF02"}, 2},
+            {"timer_setup", {"0xFF04", "0xFF05", "0xFF06", "0xFF07"}, 2},
+            {"lcd_control", {"0xFF40", "0xFF41"}, 2},
+            {"lcd_scroll", {"0xFF42", "0xFF43"}, 2},
+            {"lcd_scanline", {"0xFF44", "0xFF45"}, 1},
+            {"oam_dma", {"0xFF46"}, 1},
+            {"lcd_palette", {"0xFF47", "0xFF48", "0xFF49"}, 2},
+            {"window_position", {"0xFF4A", "0xFF4B"}, 2},
+            {"vram_bank", {"0xFF4F"}, 1},
+            {"hdma_transfer", {"0xFF51", "0xFF52", "0xFF53", "0xFF54", "0xFF55"}, 2},
+            {"cgb_palette", {"0xFF68", "0xFF69", "0xFF6A", "0xFF6B"}, 2},
+            {"wram_bank", {"0xFF70"}, 1},
+            {"apu_channel1", {"0xFF10", "0xFF11", "0xFF12", "0xFF13", "0xFF14"}, 2},
+            {"apu_channel2", {"0xFF16", "0xFF17", "0xFF18", "0xFF19"}, 2},
+            {"apu_channel3", {"0xFF1A", "0xFF1B", "0xFF1C", "0xFF1D", "0xFF1E"}, 2},
+            {"apu_channel4", {"0xFF20", "0xFF21", "0xFF22", "0xFF23"}, 2},
+            {"apu_mixer", {"0xFF24", "0xFF25", "0xFF26"}, 1},
+            {"cartridge_ram", {"0xA000", "0xBFFF"}, 2},
+            {"bank_switch", {"0x2000", "0x3000", "0x4000", "0x5000", "0x6000", "0x7000"}, 2}
+        };
+        for (uint32_t root : roots) {
+            if (human_names.m.count(root)) continue;
+            std::map<string, int> score;
+            for (uint32_t key : nodes[root]) {
+                const string &body = ins.at(key).d.body;
+                for (const Rule &rule : rules) {
+                    for (const char *reg : rule.regs) {
+                        if (body.find(reg) != string::npos) { score[rule.name]++; break; }
+                    }
+                }
+            }
+            string best;
+            int best_score = 0;
+            for (const Rule &rule : rules) {
+                int value = score[rule.name];
+                if (value >= rule.threshold && value > best_score) {
+                    best = rule.name;
+                    best_score = value;
+                }
+            }
+            if (!best.empty()) human_names.m[root] = best + F("_%04X", root & 0xFFFF);
+        }
+    }
     // fallthrough, который не совпал с соседом по порядку, тоже нуждается в метке
     for (auto &rv : nodes)
         for (size_t j = 0; j < rv.second.size(); j++) {
@@ -456,30 +508,31 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
 
     string o;
     auto w = [&](const string &x) { o += x; o += '\n'; };
-    w("/* Сгенерировано n0rec-gb (--style functions). Каждая функция = кусок кода ROM между CALL/RET.");
+    w("/* Сгенерировано n0rec-gb / DRAGON1633 (--style functions). Каждая функция = кусок кода ROM между CALL/RET.");
     w(" * fn_XXXX(pc) выполняет код и возвращает адрес, с которого надо продолжить (CALL/RET/переход в другую функцию).");
     w(" * Имена задаются файлом names.txt (--names). Данные ROM читаются через rd(), регистры - RA..RL, флаги FZ/FN/FH/FC. */");
     w("#include \"gb_rt.h\"");
+    if (no_interpreter) { w("#include <stdio.h>"); w("#include <stdlib.h>"); }
     w(F("const uint32_t GEN_ROM_CRC32 = 0x%08Xu;", rom.crc));
     w(F("const int GEN_TARGET_CGB = %d;", g_target_cgb));
     w(F("const char *const GEN_ROM_TITLE = \"%s\";", rom.title.c_str()));
     w(F("const int GEN_NUM_INSTR = %d;", (int)ins.size()));
     w("");
-    for (uint32_t r : roots) w(F("static uint32_t %s(uint32_t pc);", fn_name(nm, ins.at(r).bank, ins.at(r).addr).c_str()));
+    for (uint32_t r : roots) w(F("static uint32_t %s(uint32_t pc);", fn_name(human_names, ins.at(r).bank, ins.at(r).addr).c_str()));
     w("");
     if (names_tpl) {
         *names_tpl = "; N0Rec names.txt: переименуй функции и метки, затем запусти n0rec-gb с --names names.txt\n"
                      "; формат: [банк:]адрес имя   (rgbds .sym тоже подходит)\n";
         for (uint32_t r : roots) {
             const Ins &i = ins.at(r);
-            *names_tpl += F("%02X:%04X %s  ; %d инстр.\n", i.bank, i.addr, fn_name(nm, i.bank, i.addr).c_str(), (int)nodes[r].size());
+            *names_tpl += F("%02X:%04X %s  ; %d инстр.\n", i.bank, i.addr, fn_name(human_names, i.bank, i.addr).c_str(), (int)nodes[r].size());
         }
     }
     for (uint32_t r : roots) {
         const Ins &ri = ins.at(r);
         auto &ns = nodes[r];
-        w(F("/* ---- %s  (%02X:%04X, %d инстр.) ---- */", fn_name(nm, ri.bank, ri.addr).c_str(), ri.bank, ri.addr, (int)ns.size()));
-        w(F("static uint32_t %s(uint32_t pc) {", fn_name(nm, ri.bank, ri.addr).c_str()));
+        w(F("/* ---- %s  (%02X:%04X, %d инстр.) ---- */", fn_name(human_names, ri.bank, ri.addr).c_str(), ri.bank, ri.addr, (int)ns.size()));
+        w(F("static uint32_t %s(uint32_t pc) {", fn_name(human_names, ri.bank, ri.addr).c_str()));
         if (entries[r].size() > 1) {
             w("    switch (pc) {");
             for (uint32_t e : entries[r]) w(F("    case 0x%04X: goto %s;", e & 0xFFFF, loc_name(nm, e >> 16, e & 0xFFFF).c_str()));
@@ -526,15 +579,16 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
         w("}");
         w("");
     }
-    w("/* Диспетчер: по (банк, адрес) находит функцию; неизвестный код выполняет интерпретатор. */");
+    w(no_interpreter ? "/* Строгий статический диспетчер: неизвестные адреса завершают запуск. */" : "/* Диспетчер: по (банк, адрес) находит функцию; неизвестный код выполняет интерпретатор. */");
     w("void gb_run(void) {");
     w("    uint32_t pc = PC;");
     w("    for (;;) {");
     w("        switch (GB_KEY(pc)) {");
     for (uint32_t r : roots)
         for (uint32_t e : entries[r])
-            w(F("        case 0x%02X%04Xu: pc = %s(pc); break;", e >> 16, e & 0xFFFF, fn_name(nm, ins.at(r).bank, ins.at(r).addr).c_str()));
-    w("        default: PC = pc; gb_interp_step(); pc = PC; break;");
+            w(F("        case 0x%02X%04Xu: pc = %s(pc); break;", e >> 16, e & 0xFFFF, fn_name(human_names, ins.at(r).bank, ins.at(r).addr).c_str()));
+    if (no_interpreter) w("        default: fprintf(stderr, \"N0Rec strict static mode: unresolved PC=%04X\\n\", (unsigned)pc); abort();");
+    else w("        default: PC = pc; gb_interp_step(); pc = PC; break;");
     w("        }");
     w("    }");
     w("}");
@@ -610,7 +664,7 @@ static string emit_cfg_dot(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
     bool dynamic = false;
     for (const auto &kv : ins) {
         const Ins &i = kv.second;
-        string label = F("%02X:%04X\\n%s", i.bank, i.addr, i.d.asm_.c_str());
+        string label = F("%02X:%04X\n%s", i.bank, i.addr, i.d.asm_.c_str());
         o += F("  %s [label=\"%s\"];\n", node(kv.first).c_str(), label.c_str());
         const Flow &fl = i.d.fl;
         if (fl.has && fl.tgt >= 0) {
@@ -646,31 +700,44 @@ static string emit_rom_data(const Rom &rom) {
     return o;
 }
 
-static string emit_cmake(bool embed) {
+static string emit_cmake(bool embed, bool no_interpreter) {
     string o =
         "cmake_minimum_required(VERSION 3.16)\n"
         "project(game C CXX)\n"
         "set(CMAKE_C_STANDARD 11)\n"
         "set(CMAKE_CXX_STANDARD 17)\n"
         "if(NOT CMAKE_BUILD_TYPE)\n  set(CMAKE_BUILD_TYPE Release)\nendif()\n"
-        "# Фронтенд: sdl3 (по умолчанию) | qt6 | headless (без окна, для тестов)\n"
-        "set(N0REC_FRONTEND \"sdl3\" CACHE STRING \"sdl3 | qt6 | headless\")\n"
-        "set(SRC game_gen.c gb_interp.c runtime/gb_rt.c runtime/apu.c runtime/config.c";
+        "# SDL3 is the game runtime; Qt6 is a separate first-launch menu.\n"
+        "set(N0REC_FRONTEND \"sdl3\" CACHE STRING \"sdl3 (default) | headless\")\n"
+        "option(N0REC_BUILD_LAUNCHER \"Build the Qt6 first-launch menu\" ON)\n"
+        "set(SRC game_gen.c runtime/gb_rt.c runtime/apu.c runtime/config.c";
+    if (!no_interpreter) o += " gb_interp.c";
     if (embed) o += " rom_data.c";
-    o += ")\n"
-         "if(N0REC_FRONTEND STREQUAL \"qt6\")\n"
-         "  find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia)\n"
-         "  add_executable(game ${SRC} runtime/main_qt.cpp)\n"
-         "  target_link_libraries(game PRIVATE Qt6::Widgets Qt6::Multimedia)\n"
-         "  if(WIN32)\n    set_target_properties(game PROPERTIES WIN32_EXECUTABLE ON)\n  endif()\n"
+    o += ")\n";
+    if (embed) {
+        o += "add_executable(game ${SRC} runtime/main.c)\nset(N0REC_GAME_TARGET game)\n";
+    } else {
+        o += "if(N0REC_BUILD_LAUNCHER)\n"
+             "  add_executable(game-runtime ${SRC} runtime/main.c)\n"
+             "  set(N0REC_GAME_TARGET game-runtime)\n"
+             "  find_package(Qt6 REQUIRED COMPONENTS Widgets)\n"
+             "  find_package(ZLIB REQUIRED)\n"
+             "  add_executable(game runtime/main_launcher.cpp)\n"
+             "  target_link_libraries(game PRIVATE Qt6::Widgets ZLIB::ZLIB)\n"
+             "else()\n"
+             "  add_executable(game ${SRC} runtime/main.c)\n"
+             "  set(N0REC_GAME_TARGET game)\n"
+             "endif()\n";
+    }
+    o += "if(N0REC_FRONTEND STREQUAL \"headless\")\n"
+         "  target_compile_definitions(${N0REC_GAME_TARGET} PRIVATE N0REC_HEADLESS)\n"
          "else()\n"
-         "  add_executable(game ${SRC} runtime/main.c)\n"
-         "  if(N0REC_FRONTEND STREQUAL \"headless\")\n    target_compile_definitions(game PRIVATE N0REC_HEADLESS)\n"
-         "  else()\n    find_package(SDL3 REQUIRED CONFIG)\n    target_link_libraries(game PRIVATE SDL3::SDL3)\n  endif()\n"
+         "  find_package(SDL3 REQUIRED CONFIG)\n"
+         "  target_link_libraries(${N0REC_GAME_TARGET} PRIVATE SDL3::SDL3)\n"
          "endif()\n"
-         "target_include_directories(game PRIVATE runtime)\n"
-         "if(NOT MSVC AND NOT WIN32)\n  target_link_libraries(game PRIVATE m)\nendif()\n"
-         "if(NOT MSVC)\n  target_compile_options(game PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\nendif()\n";
+         "target_include_directories(${N0REC_GAME_TARGET} PRIVATE runtime)\n"
+         "if(NOT MSVC AND NOT WIN32)\n  target_link_libraries(${N0REC_GAME_TARGET} PRIVATE m)\nendif()\n"
+         "if(NOT MSVC)\n  target_compile_options(${N0REC_GAME_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\nendif()\n";
     if (embed) o += "target_compile_definitions(game PRIVATE N0REC_EMBED_ROM)\n";
     return o;
 }
@@ -694,8 +761,8 @@ static fs::path find_runtime(const char *argv0, const string &user) {
 }
 
 int main(int argc, char **argv) {
-    string rompath, out, seeds, disasm, cfgfile, rtdir, style = "functions", namesf, target;
-    bool no_recomp = false, embed = false;
+    string rompath, out, seeds, disasm, cfgfile, rtdir, style = "functions", namesf, target, humanizer = "dragon1633";
+    bool no_recomp = false, no_interpreter = false, embed = false;
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
         auto next = [&]() -> string { return i + 1 < argc ? argv[++i] : ""; };
@@ -706,14 +773,16 @@ int main(int argc, char **argv) {
         else if (a == "--runtime") rtdir = next();
         else if (a == "--style") style = next();
         else if (a == "--names") namesf = next();
+        else if (a == "--humanizer") humanizer = next();
         else if (a == "--target") target = next();
         else if (a == "--no-recomp") no_recomp = true;
+        else if (a == "--no-interpreter") no_interpreter = true;
         else if (a == "--embed-rom") embed = true;
         else if (a[0] != '-') rompath = a;
         else { fprintf(stderr, "неизвестный флаг %s\n", a.c_str()); return 1; }
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--names names.txt] [--seeds f] [--disasm f] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--runtime dir]\n");
+        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds f] [--disasm f] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] [--runtime dir]\n");
         return 1;
     }
     std::ifstream f(rompath, std::ios::binary);
@@ -727,7 +796,11 @@ int main(int argc, char **argv) {
                 data[0x143] == 0xC0 ? "только GBC" : data[0x143] == 0x80 ? "GBC с поддержкой GB" : "обычный GB");
         return 1;
     }
+    if (no_recomp && no_interpreter) { fprintf(stderr, "--no-interpreter requires static recompilation; remove --no-recomp\n"); return 1; }
     g_target_cgb = target == "gbc";
+    if (humanizer != "dragon1633" && humanizer != "none") {
+        fprintf(stderr, "humanizer должен быть dragon1633 или none\n"); return 1;
+    }
 
     std::vector<std::pair<int, int>> sd;
     if (!seeds.empty()) {
@@ -746,10 +819,10 @@ int main(int argc, char **argv) {
     fs::path rt = find_runtime(argv[0], rtdir);
     if (rt.empty()) { fprintf(stderr, "не найден runtime/gb (укажи --runtime)\n"); return 1; }
     fs::create_directories(fs::path(out) / "runtime");
-    for (const char *n : {"gb_rt.h", "gb_rt.c", "apu.c", "config.h", "config.c", "main.c", "main_qt.cpp"})
+    for (const char *n : {"gb_rt.h", "gb_rt.c", "apu.c", "config.h", "config.c", "main.c", "main_launcher.cpp"})
         fs::copy_file(rt / n, fs::path(out) / "runtime" / n, fs::copy_options::overwrite_existing);
     if (style == "flat") {
-        write_file(fs::path(out) / "game_gen.c", emit_c(rom, ins, heads));
+        write_file(fs::path(out) / "game_gen.c", emit_c(rom, ins, heads, no_interpreter));
     } else {
         Names nm = default_names();
         fs::path np = namesf.empty() ? fs::path(out) / "names.txt" : fs::path(namesf);
@@ -758,16 +831,16 @@ int main(int argc, char **argv) {
         for (int v = 0; v < 0x40; v += 8) ek.push_back(KEY(0, v));
         for (auto &sdd : sd) ek.push_back(KEY(sdd.first, sdd.second));
         string tpl;
-        write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl));
+        write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl, humanizer == "dragon1633", no_interpreter));
         if (!fs::exists(np) && !tpl.empty()) write_file(np, tpl);
     }
-    write_file(fs::path(out) / "gb_interp.c", emit_interp());
-    write_file(fs::path(out) / "CMakeLists.txt", emit_cmake(embed));
+    if (!no_interpreter) write_file(fs::path(out) / "gb_interp.c", emit_interp());
+    write_file(fs::path(out) / "CMakeLists.txt", emit_cmake(embed, no_interpreter));
     if (embed) write_file(fs::path(out) / "rom_data.c", emit_rom_data(rom));
     if (!disasm.empty()) write_file(disasm, emit_disasm(rom, ins));
     if (!cfgfile.empty()) write_file(cfgfile, emit_cfg_dot(rom, ins));
     printf("'%s': cart=0x%02X банков=%d инструкций=%d crc32=%08X\n", rom.title.c_str(), rom.cart, rom.nbanks, (int)ins.size(), rom.crc);
     printf("проект: %s\n  cmake -S %s -B %s/build && cmake --build %s/build\n", out.c_str(), out.c_str(), out.c_str(), out.c_str());
-    if (!cfgfile.empty()) printf("CFG: %s\\n", cfgfile.c_str());
+    if (!cfgfile.empty()) printf("CFG: %s\n", cfgfile.c_str());
     return 0;
 }
