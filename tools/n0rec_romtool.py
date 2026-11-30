@@ -170,44 +170,31 @@ def replace_at(data: bytearray, offset: int, old: bytes, new: bytes, pad: int = 
 
 
 def make_ips(original: bytes, modified: bytes) -> bytes:
-    """Create an IPS patch, including the optional final truncate-size field."""
+    """Create a standard IPS patch, including the optional final truncate-size field."""
     records = bytearray()
     i = 0
-    limit = min(max(len(original), len(modified)), 0x454F46)
+    limit = min(len(modified), 0x454F46)
     while i < limit:
         old = original[i] if i < len(original) else None
-        new = modified[i] if i < len(modified) else None
+        new = modified[i]
         if old == new:
             i += 1
             continue
         start = i
         chunk = bytearray()
+        # Keep records to contiguous changed runs. Bridging unchanged gaps can
+        # accidentally turn a tiny patch into a 64 KiB record.
         while i < limit and len(chunk) < 0xFFFF:
             old = original[i] if i < len(original) else None
-            new = modified[i] if i < len(modified) else None
-            if old == new and chunk:
-                gap = 0
-                while i + gap < limit and gap < 2:
-                    aa = original[i + gap] if i + gap < len(original) else None
-                    bb = modified[i + gap] if i + gap < len(modified) else None
-                    if aa != bb:
-                        break
-                    gap += 1
-                if gap and len(chunk) + gap <= 0xFFFF:
-                    chunk.extend(original[i:i + gap])
-                    i += gap
-                    continue
+            new = modified[i]
             if old == new:
                 break
-            chunk.append(0 if new is None else new)
+            chunk.append(new)
             i += 1
-        if not chunk:
-            raise RomError("internal error while creating IPS record")
         if start >= 0x454F46:
             raise RomError("IPS cannot encode offsets at or above 0x454F46")
         records += start.to_bytes(3, "big") + len(chunk).to_bytes(2, "big") + chunk
-    # Large ROMs are valid IPS inputs when bytes beyond the format limit
-    # are unchanged (or are removed by the final truncate-size field).
+    # Large ROMs are valid when the bytes beyond the IPS address limit match.
     if len(modified) > limit and original[limit:len(modified)] != modified[limit:]:
         raise RomError("IPS cannot encode changed data beyond offset 0x454F45")
     result = b"PATCH" + records + b"EOF"
