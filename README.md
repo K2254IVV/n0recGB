@@ -5,14 +5,16 @@
 ## Сборка рекомпилятора и проекта игры
 ```
 cmake -S . -B build && cmake --build build                 # получаем build/n0rec-gb (C++17)
-build/n0rec-gb game.gb -o out --target gb|gbc --cfg out/cfg.dot # проект + граф CFG
-cmake -S out -B out/b && cmake --build out/b               # Linux ELF / Windows exe
-out/b/game game.gb
+build/n0rec-gb game.gb -o out --target gb|gbc --cfg out/cfg.dot # консольный рекомпилятор + CFG
+cmake -S out -B out/b && cmake --build out/b               # по умолчанию Qt6 runtime
+out/b/game                                                # Qt6 спросит ROM при первом запуске
 ```
 Фронтенд выбирается флагом CMake `-DN0REC_FRONTEND=`:
-* `sdl3` (по умолчанию) — SDL3, ROM аргументом командной строки;
-* `qt6` — окно Qt6 + звук QtMultimedia: при первом запуске диалог «Choose a path to ROM…» (путь + Browse… + OK), ROM выбирается **один раз**, копируется рядом (`game.gb`), дальше запуск без аргументов; рядом лежат `game.sav` и `config.ini`;
+* `qt6` (по умолчанию) — окно Qt6 + QtMultimedia: при первом запуске диалог «Choose a path to ROM…» (путь + Browse… + OK), ROM копируется рядом (`game.gb`), дальше запуск без аргументов. Несовпадающий сохранённый ROM обнаруживается по CRC32;
+* `sdl3` — SDL3, ROM аргументом командной строки;
 * `headless` — без окна, для тестов (`--frames N --ppm out.ppm --wav out.wav --press 350:S`).
+
+Важно: `n0rec-gb` всегда остаётся консольным инструментом. Выбор Qt6 происходит только при сборке сгенерированной игры; компиляция рекомпа не открывает GUI. Чтобы выбрать другой runtime: `cmake -S out -B out/b -DN0REC_FRONTEND=sdl3` или `-DN0REC_FRONTEND=headless`.
 
 **`--target gb`** — DMG-сборка (монохром, палитры из config.ini), **`--target gbc`** — Game Boy Color (цвет, если ROM его поддерживает; обычные GB-игры идут с DMG-палитрами). Без флага рекомпилятор не работает и подсказывает значение по заголовку ROM.
 
@@ -51,15 +53,16 @@ ROM пользователь приносит свой, в репозитори�
 
 ## ROM Workshop (GB/GBC + NES — экспериментальная основа)
 
-tools/n0rec_romtool.py — отдельная утилита на Python 3 (только стандартная библиотека). Она не является частью runtime и не нужна для запуска уже скомпилированной игры.
+`tools/n0rec_romtool.cpp` — основная C++17-утилита, собирается вместе с рекомпилятором как `n0rec-romtool`. Старый Python-вариант оставлен для совместимости, но новые возможности добавляются в C++.
 
 ```bash
-python3 tools/n0rec_romtool.py inspect game.gbc
-python3 tools/n0rec_romtool.py inspect game.nes
-python3 tools/n0rec_romtool.py strings game.gbc --min-length 5
-python3 tools/n0rec_romtool.py replace game.gbc 0x12345 OLD NEW -o translated.gbc
-python3 tools/n0rec_romtool.py ips-create original.gbc translated.gbc -o translation.ips
-python3 tools/n0rec_romtool.py ips-apply original.gbc translation.ips -o rebuilt.gbc
+build/n0rec-romtool inspect game.gbc
+build/n0rec-romtool inspect game.nes
+build/n0rec-romtool strings game.gbc --min-length 5
+build/n0rec-romtool replace game.gbc 0x12345 OLD NEW -o translated.gbc
+build/n0rec-romtool ips-create original.gbc translated.gbc -o translation.ips
+build/n0rec-romtool ips-apply original.gbc translation.ips -o rebuilt.gbc
+build/n0rec-romtool selftest
 ```
 
 inspect reads GB/GBC cartridge metadata and iNES/NES 2.0 headers. strings lists printable ASCII runs with file offsets. replace is deliberately fixed-width: the replacement cannot exceed the original byte slot, and GB header/global checksums are recalculated. IPS patches can be created and applied without placing ROM images in the repository.
@@ -68,5 +71,13 @@ This is the first ROM-editing layer, not yet a full scriptable translation pipel
 
 Run synthetic regression tests (no commercial ROMs required):
 ```bash
-python3 tests/test_romtool.py
+build/n0rec-romtool selftest
 ```
+
+
+## Runtime progress (experimental)
+
+* MBC2 nibble RAM and ROM banking are implemented in the GB runtime.
+* Serial transfer timing now follows the internal-clock path (normal speed and CGB fast mode). A non-blocking C callback can bridge completed bytes to a local/remote link peer. Set `N0REC_SERIAL_STDOUT=1` to opt into the old debug-console output when no peer is connected.
+* Camera backend ABI accepts one 128x112 luminance frame. This is an adapter boundary only: the MBC camera register/capture protocol is not yet implemented, so this alone does not make Pocket Camera games functional.
+* Qt6 is the default generated frontend; `n0rec-gb` itself remains CLI-only.
