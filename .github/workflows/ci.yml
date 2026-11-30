@@ -1,0 +1,22 @@
+name: n0rec CI
+
+on:
+  push:
+    branches: [main, "work/**"]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test ROM Workshop (synthetic fixtures only)
+        run: python3 tests/test_romtool.py
+      - name: Build GB recompiler
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
