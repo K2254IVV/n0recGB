@@ -9,7 +9,8 @@ struct Nes {
     uint8_t chr[8192];
     int chr_ram;
     uint8_t prg_ram[8192], ram[2048], nametable[2048], palette[32], oam[256];
-    uint8_t ctrl, mask, status, oam_addr, scroll_x, scroll_y, ppu_addr, ppu_latch, ppu_data_buffer;
+    uint8_t ctrl, mask, status, oam_addr, scroll_x, scroll_y, ppu_latch, ppu_data_buffer;
+    uint16_t ppu_addr;
     uint8_t controller, controller_shift, controller_strobe;
     uint8_t a, x, y, p, sp;
     uint16_t pc;
@@ -65,7 +66,7 @@ static uint8_t rd(Nes *n, uint16_t a) {
         switch (0x2000 | (a & 7)) {
         case 0x2002: r = (n->status & 0xe0) | (n->ppu_data_buffer & 0x1f); n->status &= ~0x80; n->ppu_latch = 0; return r;
         case 0x2004: return n->oam[n->oam_addr];
-        case 0x2007: r = pr(n, n->ppu_addr); n->ppu_addr += (n->ctrl & 4) ? 32 : 1; return r;
+        case 0x2007: { uint16_t a = n->ppu_addr & 0x3fff; r = n->ppu_data_buffer; n->ppu_data_buffer = pr(n, a); if (a >= 0x3f00) r = n->ppu_data_buffer; n->ppu_addr += (n->ctrl & 4) ? 32 : 1; return r; }
         default: return 0;
         }
     }
@@ -87,7 +88,7 @@ static void wr(Nes *n, uint16_t a, uint8_t v) {
         case 0x2003: n->oam_addr = v; break;
         case 0x2004: n->oam[n->oam_addr++] = v; break;
         case 0x2005: if (!n->ppu_latch) n->scroll_x = v; else n->scroll_y = v; n->ppu_latch ^= 1; break;
-        case 0x2006: if (!n->ppu_latch) n->ppu_addr = v & 0x3f; else n->ppu_addr = (uint8_t)((n->ppu_addr << 8) | v); n->ppu_latch ^= 1; break;
+        case 0x2006: if (!n->ppu_latch) n->ppu_addr = (uint16_t)((v & 0x3f) << 8); else n->ppu_addr = (uint16_t)((n->ppu_addr & 0xff00) | v); n->ppu_latch ^= 1; break;
         case 0x2007: pw(n, n->ppu_addr, v); n->ppu_addr += (n->ctrl & 4) ? 32 : 1; break;
         }
         return;
