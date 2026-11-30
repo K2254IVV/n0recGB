@@ -20,3 +20,11 @@ target_include_directories(n0rec-nes-runtime PRIVATE runtime/nes)
 # MASTER844: 6502 disassembly, reachable CFG and conservative NES I/O humanizer.
 add_executable(n0rec-nes tools/n0rec_nes.cpp)
 target_compile_features(n0rec-nes PRIVATE cxx_std_17)
+
+option(N0REC_BUILD_NES_SDL "Build the SDL3 NESRuntime window frontend" OFF)
+if(N0REC_BUILD_NES_SDL)
+  find_package(SDL3 REQUIRED CONFIG)
+  add_executable(n0rec-nes-sdl runtime/nes/sdl_main.c runtime/nes/nes.c)
+  target_include_directories(n0rec-nes-sdl PRIVATE runtime/nes)
+  target_link_libraries(n0rec-nes-sdl PRIVATE SDL3::SDL3)
+endif()
