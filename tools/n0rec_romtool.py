@@ -72,11 +72,13 @@ def gb_header(data: bytes | bytearray) -> dict:
         0x19: "MBC5", 0x1A: "MBC5+RAM", 0x1B: "MBC5+RAM+BATTERY",
         0x1C: "MBC5+RUMBLE", 0x1D: "MBC5+RUMBLE+RAM", 0x1E: "MBC5+RUMBLE+RAM+BATTERY",
         0x22: "MBC7+SENSOR+RUMBLE+RAM+BATTERY",
+        0xFC: "POCKET CAMERA (MBC5 camera cartridge)",
     }
     return {
         "system": "Game Boy", "title": title, "cgb_flag": f"0x{cgb_flag:02X}",
         "cgb_mode": "CGB-only" if cgb_flag == 0xC0 else ("CGB-compatible" if cgb_flag & 0x80 else "DMG"),
         "cartridge_type": f"0x{cart:02X}", "mapper": mbc_names.get(cart, "unknown"),
+        "has_camera_hardware": cart == 0xFC,
         "rom_size_header_bytes": rom_size, "ram_size_header_bytes": ram_size,
         "actual_size_bytes": len(data), "actual_16k_banks": (len(data) + 0x3FFF) // 0x4000,
         "logo_matches_nintendo": logo_ok,
