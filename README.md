@@ -9,7 +9,7 @@ build/n0rec-gb game.gb -o out --target gb|gbc --cfg out/cfg.dot # консоль
 cmake -S out -B out/b && cmake --build out/b               # game (Qt6 picker) + game-runtime (SDL3)
 out/b/game                                                # Qt6 спросит ROM, сохранит его и запустит SDL3
 ```
-Фронтенд выбирается флагом CMake `-DN0REC_FRONTEND=`:
+Игровой runtime выбирается флагом CMake `-DN0REC_FRONTEND=` (Qt6 picker — отдельная стартовая оболочка):
 * Qt6 First Launch Menu — исполняемый файл `game`: при отсутствии embedded ROM показывает только выбор `.gb/.gbc/.sgb` или `.zip`, безопасно извлекает ROM в каталог данных приложения и запускает `game-runtime`. Отдельных Settings нет;
 * `sdl3` (по умолчанию) — `game-runtime`, собственно игровой runtime: окно, ввод, звук и эмуляция. Qt6 не участвует в игровом цикле;
 * При `--embed-rom` Qt6 picker не собирается: `game` запускает встроенный ROM сразу.
@@ -28,7 +28,7 @@ ROM пользователь приносит свой, в репозитори�
 `--style flat`: один большой `gb_run()` с `goto` (старый режим, для сравнения).
 Оба режима проверены на побайтово одинаковый результат (кадры и звук).
 
-Интерпретатор (`gb_interp.c`) и рекомпилированный код делаются из **одной таблицы опкодов** в `tools/n0rec_gb.cpp`; по умолчанию интерпретатор — страховка для кода, который статически не найден (RAM-код, jump-таблицы). `--no-interpreter` исключает `gb_interp.c` из сборки и делает неизвестный PC жёсткой ошибкой во время выполнения; это строгий режим, а не гарантия полного покрытия ROM. `--no-recomp` несовместим с `--no-interpreter`. Цикл улучшения: `N0REC_SEEDS=seeds.txt ./game rom.gb`, затем `n0rec-gb ... --seeds seeds.txt`.
+Интерпретатор (`gb_interp.c`) и рекомпилированный код делаются из **одной таблицы опкодов** в `tools/n0rec_gb.cpp`; по умолчанию интерпретатор — страховка для кода, который статически не найден (RAM-код, jump-таблицы). `--no-interpreter` не генерирует и не линкует `gb_interp.c`, а неизвестный PC становится жёсткой ошибкой во время выполнения; это строгий режим, а не гарантия полного покрытия ROM. `--no-recomp` несовместим с `--no-interpreter`. Цикл улучшения: `N0REC_SEEDS=seeds.txt ./game rom.gb`, затем `n0rec-gb ... --seeds seeds.txt`.
 
 ## config.ini (рядом с exe)
 * `[Video]` WindowScale; **Filter**: `nearest` | `scale2x` | `scale3x` | `scale4x` | `eagle2x` | `bilinear` | `sharp`; **SpriteFilter** — фильтр *только для спрайтов*; **Effect**: `none` | `scanlines` | `lcdgrid`; **Aspect**: `integer` | `fit` | `stretch` | `16:9` и т.п. (widescreen — картинка растягивается до формата, не расширение мира игры); Fullscreen (borderless-фуллскрин на рабочем столе); Borderless (окно без рамки); SpriteLimit (0 = все 40, иначе 1..40; на железе 10 на строку). Alt+Enter / F11 — переключение фуллскрина. hq2x пока нет.
