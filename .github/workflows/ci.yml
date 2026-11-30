@@ -14,9 +14,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Test ROM Workshop (synthetic fixtures only)
-        run: python3 tests/test_romtool.py
       - name: Build GB recompiler
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
+          build/n0rec-romtool selftest
