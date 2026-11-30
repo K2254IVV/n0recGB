@@ -24,7 +24,7 @@ static void put(int code,const char*n,const char*m="imp",const char*f=""){
     ops[code]={n,len,m,f};
 }
 static void init_ops(){
-#define O(c,n,m) put(c,n,m)
+#define O(...) put(__VA_ARGS__)
 #define F(c,n,m,f) put(c,n,m,f)
 O(0x00,"BRK");O(0x01,"ORA","indx");O(0x05,"ORA","zp");O(0x06,"ASL","zp");O(0x08,"PHP");O(0x09,"ORA","imm");O(0x0a,"ASL","acc");O(0x0d,"ORA","abs");O(0x0e,"ASL","abs");
 F(0x10,"BPL","rel","branch");O(0x11,"ORA","indy");O(0x15,"ORA","zpx");O(0x16,"ASL","zpx");O(0x18,"CLC");O(0x19,"ORA","absy");O(0x1d,"ORA","absx");O(0x1e,"ASL","absx");
