@@ -74,7 +74,7 @@ int main(int argc,char**argv){
     if(mapper!=0||(d[4]!=1&&d[4]!=2)||off+ps>d.size()){fprintf(stderr,"MASTER844 initial pass supports NROM mapper 0 only\n");return 1;}
     std::vector<uint8_t>prg(d.begin()+off,d.begin()+off+ps);init_ops();
     uint16_t reset=word(prg,0xfffc),nmi=word(prg,0xfffa),irq=word(prg,0xfffe);
-    std::map<uint16_t,Ins> ins;std::set<uint16_t> roots={reset,nmi,irq};std::queue<uint16_t> q;
+    std::map<uint16_t,Ins> ins;std::set<uint16_t> roots={reset,nmi,irq};std::set<uint16_t> routine_roots=roots;std::queue<uint16_t> q;
     for(auto x:roots)if(x>=0x8000)q.push(x);
     while(!q.empty()){
         uint16_t pc=q.front();q.pop();
@@ -82,7 +82,7 @@ int main(int argc,char**argv){
             uint8_t op=byte(prg,pc);Op dec=ops[op];if(!strcmp(dec.name,"???"))break;
             Ins in;in.pc=pc;in.op=op;in.d=dec;
             if(!strcmp(dec.flow,"branch")){in.target=(uint16_t)(pc+2+(int8_t)byte(prg,pc+1));in.has_target=true;q.push(in.target);}
-            else if(!strcmp(dec.flow,"call")||!strcmp(dec.flow,"jmp")){in.target=word(prg,pc+1);in.has_target=true;q.push(in.target);}
+            else if(!strcmp(dec.flow,"call")||!strcmp(dec.flow,"jmp")){in.target=word(prg,pc+1);in.has_target=true;q.push(in.target);if(!strcmp(dec.flow,"call"))routine_roots.insert(in.target);}
             ins[pc]=in;
             if(!strcmp(dec.flow,"ret")||!strcmp(dec.flow,"jmp"))break;
             pc=(uint16_t)(pc+dec.len);
@@ -90,16 +90,37 @@ int main(int argc,char**argv){
     }
     std::map<uint16_t,string> names;
     names[reset]="reset";names[nmi]="nmi_handler";names[irq]="irq_handler";
-    // MASTER844's conservative hardware-use classifier. It never replaces explicit vector names.
-    for(auto &kv:ins){
-        const Ins&i=kv.second;uint16_t a=0;
-        if(!strcmp(i.d.mode,"abs")||!strcmp(i.d.mode,"absx")||!strcmp(i.d.mode,"absy"))a=word(prg,i.pc+1);
-        string name;
-        if(a>=0x2000&&a<=0x2007)name="ppu_registers";
-        else if(a==0x4014)name="oam_dma";
-        else if(a==0x4016||a==0x4017)name="controller_io";
-        else if(a>=0x4000&&a<=0x4013)name="apu_registers";
-        if(!name.empty()&&!names.count(i.pc))names[i.pc]=name+"_"+std::to_string(i.pc);
+    // MASTER844's conservative routine-level classifier. Calls are separate routine roots;
+    // a routine is traversed through its own branches until RET / tail-jump boundaries.
+    for(uint16_t root:routine_roots){
+        if(names.count(root))continue;
+        std::set<uint16_t> seen;std::queue<uint16_t> work;work.push(root);
+        int ppu=0,apu=0,input=0,dma=0;
+        while(!work.empty()){
+            uint16_t pc=work.front();work.pop();
+            if(pc<0x8000||seen.count(pc)||!ins.count(pc))continue;
+            if(pc!=root&&routine_roots.count(pc))continue;
+            seen.insert(pc);const Ins&i=ins.at(pc);uint16_t a=0;
+            if(!strcmp(i.d.mode,"abs")||!strcmp(i.d.mode,"absx")||!strcmp(i.d.mode,"absy"))a=word(prg,i.pc+1);
+            if(a>=0x2000&&a<=0x2007)ppu++;
+            if(a>=0x4000&&a<=0x4013)apu++;
+            if(a==0x4016||a==0x4017)input++;
+            if(a==0x4014)dma++;
+            const uint16_t next=(uint16_t)(pc+i.d.len);
+            if(!strcmp(i.d.flow,"ret"))continue;
+            if(!strcmp(i.d.flow,"jmp")){
+                if(i.has_target&&strcmp(i.d.flow,"jmp-indirect"))work.push(i.target);
+                continue;
+            }
+            if(!strcmp(i.d.flow,"branch")&&i.has_target)work.push(i.target);
+            // JSR is a call edge, not part of the caller's own routine body.
+            if(ins.count(next))work.push(next);
+        }
+        if(dma>=1)names[root]="oam_dma_"+std::to_string(root);
+        else if(input>=1)names[root]="controller_poll_"+std::to_string(root);
+        else if(ppu>=2)names[root]="ppu_update_"+std::to_string(root);
+        else if(ppu==1)names[root]="ppu_register_access_"+std::to_string(root);
+        else if(apu>=2)names[root]="apu_update_"+std::to_string(root);
     }
     std::ostringstream as;as<<"; MASTER844 conservative 6502 disassembly; mapper=0; reset=$"<<std::hex<<reset<<"\n";
     for(auto &kv:ins){const Ins&i=kv.second;auto it=names.find(i.pc);as<<"\n"<<(it==names.end()?"":it->second+": ")<<"$"<<std::hex<<i.pc<<"  "<<i.d.name<<" "<<operand(prg,i.pc,i.d)<<"\n";}
