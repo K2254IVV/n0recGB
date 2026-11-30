@@ -23,7 +23,7 @@ jobs:
       - name: Install Qt6 runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y qt6-base-dev qt6-multimedia-dev
+          sudo apt-get install -y qt6-base-dev zlib1g-dev
       - name: Build generated game and Qt6 launcher without embedding its ROM
         run: |
           python3 - <<'PY'
@@ -42,3 +42,5 @@ jobs:
           build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-qt-project --target gb
           cmake -S /tmp/n0rec-qt-project -B /tmp/n0rec-qt-build -DN0REC_FRONTEND=headless
           cmake --build /tmp/n0rec-qt-build --parallel 2
+          test -x /tmp/n0rec-qt-build/game
+          test -x /tmp/n0rec-qt-build/game-runtime
