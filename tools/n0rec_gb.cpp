@@ -639,7 +639,7 @@ static string emit_cfg_dot(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
     bool dynamic = false;
     for (const auto &kv : ins) {
         const Ins &i = kv.second;
-        string label = F("%02X:%04X\\n%s", i.bank, i.addr, i.d.asm_.c_str());
+        string label = F("%02X:%04X\n%s", i.bank, i.addr, i.d.asm_.c_str());
         o += F("  %s [label=\"%s\"];\n", node(kv.first).c_str(), label.c_str());
         const Flow &fl = i.d.fl;
         if (fl.has && fl.tgt >= 0) {
@@ -801,6 +801,6 @@ int main(int argc, char **argv) {
     if (!cfgfile.empty()) write_file(cfgfile, emit_cfg_dot(rom, ins));
     printf("'%s': cart=0x%02X банков=%d инструкций=%d crc32=%08X\n", rom.title.c_str(), rom.cart, rom.nbanks, (int)ins.size(), rom.crc);
     printf("проект: %s\n  cmake -S %s -B %s/build && cmake --build %s/build\n", out.c_str(), out.c_str(), out.c_str(), out.c_str());
-    if (!cfgfile.empty()) printf("CFG: %s\\n", cfgfile.c_str());
+    if (!cfgfile.empty()) printf("CFG: %s\n", cfgfile.c_str());
     return 0;
 }
