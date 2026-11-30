@@ -694,29 +694,29 @@ static string emit_cmake(bool embed, bool no_interpreter) {
     if (embed) o += " rom_data.c";
     o += ")\n";
     if (embed) {
-        o += "add_executable(game \${SRC} runtime/main.c)\nset(N0REC_GAME_TARGET game)\n";
+        o += "add_executable(game ${SRC} runtime/main.c)\nset(N0REC_GAME_TARGET game)\n";
     } else {
         o += "if(N0REC_BUILD_LAUNCHER)\n"
-             "  add_executable(game-runtime \${SRC} runtime/main.c)\n"
+             "  add_executable(game-runtime ${SRC} runtime/main.c)\n"
              "  set(N0REC_GAME_TARGET game-runtime)\n"
              "  find_package(Qt6 REQUIRED COMPONENTS Widgets)\n"
              "  find_package(ZLIB REQUIRED)\n"
              "  add_executable(game runtime/main_launcher.cpp)\n"
              "  target_link_libraries(game PRIVATE Qt6::Widgets ZLIB::ZLIB)\n"
              "else()\n"
-             "  add_executable(game \${SRC} runtime/main.c)\n"
+             "  add_executable(game ${SRC} runtime/main.c)\n"
              "  set(N0REC_GAME_TARGET game)\n"
              "endif()\n";
     }
     o += "if(N0REC_FRONTEND STREQUAL \"headless\")\n"
-         "  target_compile_definitions(\${N0REC_GAME_TARGET} PRIVATE N0REC_HEADLESS)\n"
+         "  target_compile_definitions(${N0REC_GAME_TARGET} PRIVATE N0REC_HEADLESS)\n"
          "else()\n"
          "  find_package(SDL3 REQUIRED CONFIG)\n"
-         "  target_link_libraries(\${N0REC_GAME_TARGET} PRIVATE SDL3::SDL3)\n"
+         "  target_link_libraries(${N0REC_GAME_TARGET} PRIVATE SDL3::SDL3)\n"
          "endif()\n"
-         "target_include_directories(\${N0REC_GAME_TARGET} PRIVATE runtime)\n"
-         "if(NOT MSVC AND NOT WIN32)\n  target_link_libraries(\${N0REC_GAME_TARGET} PRIVATE m)\nendif()\n"
-         "if(NOT MSVC)\n  target_compile_options(\${N0REC_GAME_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\nendif()\n";
+         "target_include_directories(${N0REC_GAME_TARGET} PRIVATE runtime)\n"
+         "if(NOT MSVC AND NOT WIN32)\n  target_link_libraries(${N0REC_GAME_TARGET} PRIVATE m)\nendif()\n"
+         "if(NOT MSVC)\n  target_compile_options(${N0REC_GAME_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\nendif()\n";
     if (embed) o += "target_compile_definitions(game PRIVATE N0REC_EMBED_ROM)\n";
     return o;
 }
@@ -775,7 +775,7 @@ int main(int argc, char **argv) {
                 data[0x143] == 0xC0 ? "только GBC" : data[0x143] == 0x80 ? "GBC с поддержкой GB" : "обычный GB");
         return 1;
     }
-    if (no_recomp && no_interpreter) { fprintf(stderr, "--no-interpreter requires static recompilation; remove --no-recomp\\n"); return 1; }
+    if (no_recomp && no_interpreter) { fprintf(stderr, "--no-interpreter requires static recompilation; remove --no-recomp\n"); return 1; }
     g_target_cgb = target == "gbc";
     if (humanizer != "dragon1633" && humanizer != "none") {
         fprintf(stderr, "humanizer должен быть dragon1633 или none\n"); return 1;
