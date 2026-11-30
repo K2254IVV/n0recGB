@@ -15,6 +15,7 @@ Nes *nes_create(void);
 void nes_destroy(Nes *nes);
 int nes_load_ines(Nes *nes, const char *path, char *error, size_t error_size);
 int nes_reset(Nes *nes);
+void nes_set_controller(Nes *nes, uint8_t buttons);
 int nes_run_frame(Nes *nes);
 const uint32_t *nes_framebuffer(const Nes *nes);
 uint64_t nes_frame_count(const Nes *nes);
