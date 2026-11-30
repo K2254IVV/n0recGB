@@ -447,32 +447,53 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
     }
     std::map<uint32_t, std::vector<uint32_t>> nodes; // root -> узлы по порядку
     for (auto &kv : ins) if (owner.count(kv.first)) nodes[owner[kv.first]].push_back(kv.first);
-    // DRAGON1633: conservative semantic labels inferred from hardware-register usage.
-    // User-provided names always win; inferred labels carry their address to stay unique.
+    // DRAGON1633: conservative hardware-aware routine classifier.
+    // Register clusters are scored independently; user-provided symbols always win.
     Names human_names = nm;
     if (dragon1633) {
+        struct Rule { const char *name; std::vector<const char *> regs; int threshold; };
+        const std::vector<Rule> rules = {
+            {"joypad_read", {"0xFF00"}, 2},
+            {"serial_transfer", {"0xFF01", "0xFF02"}, 2},
+            {"timer_setup", {"0xFF04", "0xFF05", "0xFF06", "0xFF07"}, 2},
+            {"lcd_control", {"0xFF40", "0xFF41"}, 2},
+            {"lcd_scroll", {"0xFF42", "0xFF43"}, 2},
+            {"lcd_scanline", {"0xFF44", "0xFF45"}, 1},
+            {"oam_dma", {"0xFF46"}, 1},
+            {"lcd_palette", {"0xFF47", "0xFF48", "0xFF49"}, 2},
+            {"window_position", {"0xFF4A", "0xFF4B"}, 2},
+            {"vram_bank", {"0xFF4F"}, 1},
+            {"hdma_transfer", {"0xFF51", "0xFF52", "0xFF53", "0xFF54", "0xFF55"}, 2},
+            {"cgb_palette", {"0xFF68", "0xFF69", "0xFF6A", "0xFF6B"}, 2},
+            {"wram_bank", {"0xFF70"}, 1},
+            {"apu_channel1", {"0xFF10", "0xFF11", "0xFF12", "0xFF13", "0xFF14"}, 2},
+            {"apu_channel2", {"0xFF16", "0xFF17", "0xFF18", "0xFF19"}, 2},
+            {"apu_channel3", {"0xFF1A", "0xFF1B", "0xFF1C", "0xFF1D", "0xFF1E"}, 2},
+            {"apu_channel4", {"0xFF20", "0xFF21", "0xFF22", "0xFF23"}, 2},
+            {"apu_mixer", {"0xFF24", "0xFF25", "0xFF26"}, 1},
+            {"cartridge_ram", {"0xA000", "0xBFFF"}, 2},
+            {"bank_switch", {"0x2000", "0x3000", "0x4000", "0x5000", "0x6000", "0x7000"}, 2}
+        };
         for (uint32_t root : roots) {
             if (human_names.m.count(root)) continue;
             std::map<string, int> score;
             for (uint32_t key : nodes[root]) {
                 const string &body = ins.at(key).d.body;
-                auto has = [&](const char *needle) { return body.find(needle) != string::npos; };
-                if (has("0xFF00") || has("0xFF00+RC")) score["joypad_io"]++;
-                if (has("0xFF40") || has("0xFF41")) score["lcd_control"]++;
-                if (has("0xFF46")) score["oam_dma"]++;
-                if (has("0xFF01") || has("0xFF02")) score["serial_io"]++;
-                if (has("0xFF04") || has("0xFF05") || has("0xFF06") || has("0xFF07")) score["timer_io"]++;
-                if (has("0xFF10") || has("0xFF11") || has("0xFF12") || has("0xFF13") || has("0xFF14") ||
-                    has("0xFF16") || has("0xFF17") || has("0xFF18") || has("0xFF19") ||
-                    has("0xFF1A") || has("0xFF1B") || has("0xFF1C") || has("0xFF1D") || has("0xFF1E") ||
-                    has("0xFF20") || has("0xFF21") || has("0xFF22") || has("0xFF23") || has("0xFF24") || has("0xFF25") || has("0xFF26"))
-                    score["audio_registers"]++;
-                if (has("0x8000") || has("0x9FFF")) score["vram_transfer"]++;
-                if (has("0xA000") || has("0xBFFF")) score["cartridge_ram"]++;
+                for (const Rule &rule : rules) {
+                    for (const char *reg : rule.regs) {
+                        if (body.find(reg) != string::npos) { score[rule.name]++; break; }
+                    }
+                }
             }
-            string best; int best_score = 1;
-            for (const auto &candidate : score)
-                if (candidate.second > best_score) { best = candidate.first; best_score = candidate.second; }
+            string best;
+            int best_score = 0;
+            for (const Rule &rule : rules) {
+                int value = score[rule.name];
+                if (value >= rule.threshold && value > best_score) {
+                    best = rule.name;
+                    best_score = value;
+                }
+            }
             if (!best.empty()) human_names.m[root] = best + F("_%04X", root & 0xFFFF);
         }
     }
