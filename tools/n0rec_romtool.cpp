@@ -139,7 +139,7 @@ int main(int argc,char**argv) {
             fix_gb_checksums(gb);
             uint8_t hs=0; for(size_t i=0x134;i<=0x14C;++i) hs=(uint8_t)(hs-gb[i]-1);
             if(hs!=gb[0x14D]) throw std::runtime_error("GB header checksum test failed");
-            std::cout << "ROM Workshop selftest: OK\\n"; return 0;
+            std::cout << "ROM Workshop selftest: OK\n"; return 0;
         }
         if(argc<3) { usage(); return 2; }
         std::string cmd=argv[1];
