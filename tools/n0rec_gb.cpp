@@ -654,7 +654,7 @@ static string emit_cmake(bool embed) {
         "set(CMAKE_CXX_STANDARD 17)\n"
         "if(NOT CMAKE_BUILD_TYPE)\n  set(CMAKE_BUILD_TYPE Release)\nendif()\n"
         "# Фронтенд: sdl3 (по умолчанию) | qt6 | headless (без окна, для тестов)\n"
-        "set(N0REC_FRONTEND \"sdl3\" CACHE STRING \"sdl3 | qt6 | headless\")\n"
+        "set(N0REC_FRONTEND \"qt6\" CACHE STRING \"qt6 (default) | sdl3 | headless\")\n"
         "set(SRC game_gen.c gb_interp.c runtime/gb_rt.c runtime/apu.c runtime/config.c";
     if (embed) o += " rom_data.c";
     o += ")\n"
