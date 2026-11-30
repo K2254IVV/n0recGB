@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
-import struct
 import sys
 from pathlib import Path
 from typing import Iterable
@@ -168,44 +166,50 @@ def replace_at(data: bytearray, offset: int, old: bytes, new: bytes, pad: int = 
 
 
 def make_ips(original: bytes, modified: bytes) -> bytes:
-    """Create a standard IPS patch; truncate records are not needed for this tool."""
+    """Create an IPS patch, including the optional final truncate-size field."""
     records = bytearray()
-    i, limit = 0, max(len(original), len(modified))
+    i = 0
+    limit = min(max(len(original), len(modified)), 0x454F46)
     while i < limit:
-        a = original[i] if i < len(original) else None
-        b = modified[i] if i < len(modified) else None
-        if a == b:
+        old = original[i] if i < len(original) else None
+        new = modified[i] if i < len(modified) else None
+        if old == new:
             i += 1
             continue
         start = i
         chunk = bytearray()
         while i < limit and len(chunk) < 0xFFFF:
-            aa = original[i] if i < len(original) else None
-            bb = modified[i] if i < len(modified) else None
-            if aa == bb and chunk:
-                # A short unchanged gap is cheaper than starting a new record.
+            old = original[i] if i < len(original) else None
+            new = modified[i] if i < len(modified) else None
+            if old == new and chunk:
                 gap = 0
-                while i + gap < limit and gap < 3:
-                    x = original[i + gap] if i + gap < len(original) else None
-                    y = modified[i + gap] if i + gap < len(modified) else None
-                    if x != y:
+                while i + gap < limit and gap < 2:
+                    aa = original[i + gap] if i + gap < len(original) else None
+                    bb = modified[i + gap] if i + gap < len(modified) else None
+                    if aa != bb:
                         break
                     gap += 1
-                if gap:
-                    if len(chunk) + gap > 0xFFFF:
-                        break
-                    chunk.extend((original[i:i + gap] if i < len(original) else b"\0" * gap))
+                if gap and len(chunk) + gap <= 0xFFFF:
+                    chunk.extend(original[i:i + gap])
                     i += gap
                     continue
-            if aa == bb:
+            if old == new:
                 break
-            chunk.append(0 if bb is None else bb)
+            chunk.append(0 if new is None else new)
             i += 1
+        if not chunk:
+            raise RomError("internal error while creating IPS record")
         if start >= 0x454F46:
             raise RomError("IPS cannot encode offsets at or above 0x454F46")
         records += start.to_bytes(3, "big") + len(chunk).to_bytes(2, "big") + chunk
-    return b"PATCH" + records + b"EOF"
-
+    if max(len(original), len(modified)) > 0x454F46:
+        raise RomError("IPS cannot encode changed data beyond offset 0x454F45")
+    result = b"PATCH" + records + b"EOF"
+    if len(modified) != len(original):
+        if len(modified) > 0xFFFFFF:
+            raise RomError("IPS truncate-size field is limited to 16 MiB")
+        result += len(modified).to_bytes(3, "big")
+    return result
 
 def apply_ips(source: bytes, patch: bytes) -> bytes:
     if not patch.startswith(b"PATCH"):
