@@ -5,7 +5,7 @@
 ## Сборка рекомпилятора и проекта игры
 ```
 cmake -S . -B build && cmake --build build                 # получаем build/n0rec-gb (C++17)
-build/n0rec-gb game.gb -o out --target gb|gbc              # -> готовый проект игры (цель указывать обязательно)
+build/n0rec-gb game.gb -o out --target gb|gbc --cfg out/cfg.dot # проект + граф CFG
 cmake -S out -B out/b && cmake --build out/b               # Linux ELF / Windows exe
 out/b/game game.gb
 ```
@@ -48,3 +48,25 @@ ROM пользователь приносит свой, в репозитори�
 * Дальше: hq2x, доводка APU по dmg_sound, mooneye/acid2, затем GBA, NES, SNES.
 
 Тесты: `tests/run_blargg.sh /путь/к/cpu_instrs/individual`.
+
+## ROM Workshop (GB/GBC + NES — экспериментальная основа)
+
+tools/n0rec_romtool.py — отдельная утилита на Python 3 (только стандартная библиотека). Она не является частью runtime и не нужна для запуска уже скомпилированной игры.
+
+```bash
+python3 tools/n0rec_romtool.py inspect game.gbc
+python3 tools/n0rec_romtool.py inspect game.nes
+python3 tools/n0rec_romtool.py strings game.gbc --min-length 5
+python3 tools/n0rec_romtool.py replace game.gbc 0x12345 OLD NEW -o translated.gbc
+python3 tools/n0rec_romtool.py ips-create original.gbc translated.gbc -o translation.ips
+python3 tools/n0rec_romtool.py ips-apply original.gbc translation.ips -o rebuilt.gbc
+```
+
+inspect reads GB/GBC cartridge metadata and iNES/NES 2.0 headers. strings lists printable ASCII runs with file offsets. replace is deliberately fixed-width: the replacement cannot exceed the original byte slot, and GB header/global checksums are recalculated. IPS patches can be created and applied without placing ROM images in the repository.
+
+This is the first ROM-editing layer, not yet a full scriptable translation pipeline: it does not relocate text, understand game-specific compression, rebuild pointer tables, or infer text encodings. Those require per-game analysis and are future work. NES support here is header/patch tooling only; it is not an NES recompiler.
+
+Run synthetic regression tests (no commercial ROMs required):
+```bash
+python3 tests/test_romtool.py
+```

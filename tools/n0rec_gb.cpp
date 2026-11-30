@@ -601,6 +601,43 @@ static string emit_disasm(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
     return o;
 }
 
+static string emit_cfg_dot(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
+    string o = "digraph N0RecCFG {\n  graph [rankdir=TB, fontname=monospace];\n  node [shape=box, fontname=monospace];\n";
+    auto node = [&](uint32_t key) { return F("n_%02X_%04X", key >> 16, key & 0xFFFF); };
+    auto edge = [&](uint32_t from, uint32_t to, const char *label, const char *style) {
+        o += F("  %s -> %s [label=\"%s\", style=%s];\n", node(from).c_str(), node(to).c_str(), label, style);
+    };
+    bool dynamic = false;
+    for (const auto &kv : ins) {
+        const Ins &i = kv.second;
+        string label = F("%02X:%04X\\n%s", i.bank, i.addr, i.d.asm_.c_str());
+        o += F("  %s [label=\"%s\"];\n", node(kv.first).c_str(), label.c_str());
+        const Flow &fl = i.d.fl;
+        if (fl.has && fl.tgt >= 0) {
+            int tb = rom.ctx_bank(fl.tgt, i.bank);
+            uint32_t target = tb >= 0 ? KEY(tb, fl.tgt) : 0;
+            if (tb >= 0 && ins.count(target)) {
+                const char *kind = fl.kind == "call" ? "call" : (fl.cond.empty() ? "jump" : fl.cond.c_str());
+                edge(kv.first, target, kind, fl.kind == "call" ? "dashed" : "solid");
+            }
+        } else if (fl.has && (fl.kind == "ret" || fl.kind == "dyn")) {
+            dynamic = true;
+            o += F("  %s -> runtime_target [label=\"%s\", style=dotted];\n", node(kv.first).c_str(), fl.kind == "ret" ? "stack return" : "indirect jump");
+        }
+        bool term = fl.has && fl.term;
+        if (!term) {
+            uint32_t next = KEY(i.bank, i.addr + i.d.len);
+            if (ins.count(next)) {
+                const char *label2 = fl.has && !fl.cond.empty() ? "false / continue" : (fl.kind == "call" ? "return site" : "next");
+                edge(kv.first, next, label2, "solid");
+            }
+        }
+    }
+    if (dynamic) o += "  runtime_target [shape=ellipse, style=dashed, label=\"runtime / unresolved target\"];\n";
+    o += "}\n";
+    return o;
+}
+
 static string emit_rom_data(const Rom &rom) {
     string o = "/* ROM пользователя, встроен флагом --embed-rom. Не коммитить! */\n#include <stddef.h>\n#include <stdint.h>\n";
     o += F("const size_t GEN_ROM_SIZE = %zu;\nconst uint8_t GEN_ROM_DATA[] = {", rom.data.size());
@@ -657,7 +694,7 @@ static fs::path find_runtime(const char *argv0, const string &user) {
 }
 
 int main(int argc, char **argv) {
-    string rompath, out, seeds, disasm, rtdir, style = "functions", namesf, target;
+    string rompath, out, seeds, disasm, cfgfile, rtdir, style = "functions", namesf, target;
     bool no_recomp = false, embed = false;
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
@@ -665,6 +702,7 @@ int main(int argc, char **argv) {
         if (a == "-o" || a == "--out") out = next();
         else if (a == "--seeds") seeds = next();
         else if (a == "--disasm") disasm = next();
+        else if (a == "--cfg") cfgfile = next();
         else if (a == "--runtime") rtdir = next();
         else if (a == "--style") style = next();
         else if (a == "--names") namesf = next();
@@ -675,7 +713,7 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "неизвестный флаг %s\n", a.c_str()); return 1; }
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--names names.txt] [--seeds f] [--disasm f] [--embed-rom] [--no-recomp] [--runtime dir]\n");
+        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--names names.txt] [--seeds f] [--disasm f] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--runtime dir]\n");
         return 1;
     }
     std::ifstream f(rompath, std::ios::binary);
@@ -727,7 +765,9 @@ int main(int argc, char **argv) {
     write_file(fs::path(out) / "CMakeLists.txt", emit_cmake(embed));
     if (embed) write_file(fs::path(out) / "rom_data.c", emit_rom_data(rom));
     if (!disasm.empty()) write_file(disasm, emit_disasm(rom, ins));
+    if (!cfgfile.empty()) write_file(cfgfile, emit_cfg_dot(rom, ins));
     printf("'%s': cart=0x%02X банков=%d инструкций=%d crc32=%08X\n", rom.title.c_str(), rom.cart, rom.nbanks, (int)ins.size(), rom.crc);
     printf("проект: %s\n  cmake -S %s -B %s/build && cmake --build %s/build\n", out.c_str(), out.c_str(), out.c_str(), out.c_str());
+    if (!cfgfile.empty()) printf("CFG: %s\\n", cfgfile.c_str());
     return 0;
 }
