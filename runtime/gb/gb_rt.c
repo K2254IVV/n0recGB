@@ -381,8 +381,6 @@ static uint8_t io_rd(uint16_t a) {
         if (!(joyp_sel & 0x20)) v &= ~keys_btn;
         return v;
     }
-    case 0xFF01: return SB;
-    case 0xFF02: return SC | 0x7E;
     case 0xFF04: return sysclk >> 8;
     case 0xFF05: return TIMA;
     case 0xFF06: return TMA;
@@ -539,7 +537,7 @@ void wr(uint16_t a, uint8_t v) {
     case 8: case 9: vram[vbk][a & 0x1FFF] = v; return;
     case 0xA: case 0xB:
         if (mbc == 2) { if (cram_en) mbc2_ram[a & 0x01FF] = v & 0x0F; return; }
-        if (cram_en && rtc_sel) { rtc_write(rtc_sel - 8, v); return;
+        if (cram_en && rtc_sel) { rtc_write(rtc_sel - 8, v); return; }
         if (cram_en && cram_size) cram[((cram_bank << 13) | (a & 0x1FFF)) % cram_size] = v;
         return;
     case 0xC: case 0xD: case 0xE: *wram_ptr(a) = v; return;
