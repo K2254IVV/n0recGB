@@ -130,6 +130,17 @@ static void usage() {
 }
 int main(int argc,char**argv) {
     try {
+        if(argc == 2 && std::string(argv[1]) == "selftest") {
+            Bytes a(1024), b;
+            for(size_t i=0;i<a.size();++i) a[i]=(uint8_t)i;
+            b=a; b[12]=0xAA; b[900]=0x55;
+            if(ips_apply(a, ips_create(a,b)) != b) throw std::runtime_error("IPS round-trip failed");
+            Bytes gb(0x8000); gb[0x147]=0; gb[0x148]=0; gb[0x149]=0;
+            fix_gb_checksums(gb);
+            uint8_t hs=0; for(size_t i=0x134;i<=0x14C;++i) hs=(uint8_t)(hs-gb[i]-1);
+            if(hs!=gb[0x14D]) throw std::runtime_error("GB header checksum test failed");
+            std::cout << "ROM Workshop selftest: OK\\n"; return 0;
+        }
         if(argc<3) { usage(); return 2; }
         std::string cmd=argv[1];
         if(cmd=="inspect") { inspect(read_file(argv[2])); return 0; }
