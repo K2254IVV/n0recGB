@@ -16,6 +16,7 @@ struct Nes {
     uint64_t cycles, frames;
     uint32_t fb[NES_WIDTH * NES_HEIGHT];
     int mapper;
+    int vertical_mirroring;
 };
 
 enum { C=1, Z=2, I=4, D=8, B=16, U=32, V=64, N=128 };
@@ -37,7 +38,7 @@ static uint8_t pr(Nes *n, uint16_t a) {
     if (a < 0x3f00) {
         uint16_t t = (a - 0x2000) & 0x0fff;
         unsigned table = t >> 10, off = t & 0x3ff;
-        if (table >= 2) table -= 2; /* NROM horizontal mirroring */
+        table = n->vertical_mirroring ? (table & 1) : (table >> 1);
         return n->nametable[table * 0x400 + off];
     }
     unsigned p = (a - 0x3f00) & 31;
@@ -50,7 +51,7 @@ static void pw(Nes *n, uint16_t a, uint8_t v) {
     if (a < 0x3f00) {
         uint16_t t = (a - 0x2000) & 0x0fff;
         unsigned table = t >> 10, off = t & 0x3ff;
-        if (table >= 2) table -= 2;
+        table = n->vertical_mirroring ? (table & 1) : (table >> 1);
         n->nametable[table * 0x400 + off] = v; return;
     }
     unsigned p = (a - 0x3f00) & 31;
@@ -126,15 +127,16 @@ static void render(Nes *n) {
     for (unsigned y = 0; y < 240; ++y) for (unsigned x = 0; x < 256; ++x) {
         unsigned sx = (x + n->scroll_x) & 511, sy = (y + n->scroll_y) % 480;
         unsigned nt = (sx >> 8) | ((sy / 240) << 1);
+        unsigned nt_page = n->vertical_mirroring ? (nt & 1) : (nt >> 1);
         unsigned tx = (sx & 255) >> 3, ty = (sy % 240) >> 3;
-        unsigned tile = n->nametable[(nt & 1) * 0x400 + ty * 32 + tx];
+        unsigned tile = n->nametable[nt_page * 0x400 + ty * 32 + tx];
         unsigned row = sy & 7, col = sx & 7;
         unsigned pat = tile * 16 + row;
         uint8_t lo = pr(n, bg * 0x1000 + pat), hi = pr(n, bg * 0x1000 + pat + 8);
         unsigned bit = 7 - col, pix = ((lo >> bit) & 1) | (((hi >> bit) & 1) << 1);
         unsigned pal = 0;
         if (pix) {
-            unsigned attr = n->nametable[(nt & 1) * 0x400 + 0x3c0 + (ty >> 2) * 8 + (tx >> 2)];
+            unsigned attr = n->nametable[nt_page * 0x400 + 0x3c0 + (ty >> 2) * 8 + (tx >> 2)];
             unsigned shift = ((ty & 2) << 1) | (tx & 2);
             pal = (attr >> shift) & 3;
         }
@@ -219,7 +221,7 @@ static int step(Nes *n) {
     case 0xB8: n->p&=~V; return 2;
     case 0xD8: n->p&=~D; return 2;
     case 0xF8: n->p|=D; return 2;
-    case 0x0A: n->a=(n->a<<1)|(n->p&C); n->p=(n->p&~C)|((n->a&0x100)?C:0); flags(n,n->a); return 2;
+    case 0x0A: v=n->a; r=(uint8_t)(v<<1); n->p=(n->p&~C)|(v>>7); n->a=r; flags(n,r); return 2;
     case 0x4A: v=n->a; n->p=(n->p&~C)|(v&1); n->a=v>>1; flags(n,n->a); return 2;
     case 0x2A: v=n->a; r=(v<<1)|((n->p&C)?1:0); n->p=(n->p&~C)|(v>>7); n->a=r; flags(n,r); return 2;
     case 0x6A: v=n->a; r=(v>>1)|((n->p&C)?0x80:0); n->p=(n->p&~C)|(v&1); n->a=r; flags(n,r); return 2;
@@ -242,7 +244,7 @@ int nes_load_ines(Nes *n,const char *path,char *err,size_t cap) {
     if(!prg||fread(prg,1,ps,f)!=ps){ free(prg); fclose(f); if(err&&cap) snprintf(err,cap,"truncated PRG ROM"); return 0; }
     memset(n->chr,0,sizeof n->chr); n->chr_ram=(cs==0);
     if(cs && fread(n->chr,1,cs,f)!=cs){ free(prg); fclose(f); if(err&&cap) snprintf(err,cap,"truncated CHR ROM"); return 0; }
-    fclose(f); free(n->prg); n->prg=prg; n->prg_size=ps; n->mapper=mapper;
+    fclose(f); free(n->prg); n->prg=prg; n->prg_size=ps; n->mapper=mapper; n->vertical_mirroring=(h[6]&1)!=0;
     memset(n->ram,0,sizeof n->ram); memset(n->nametable,0,sizeof n->nametable); memset(n->palette,0,sizeof n->palette); memset(n->oam,0xff,sizeof n->oam);
     return nes_reset(n);
 }
