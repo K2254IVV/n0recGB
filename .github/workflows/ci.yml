@@ -66,7 +66,8 @@ jobs:
           rom[16 + 0x3FFC:16 + 0x3FFE] = bytes([0x00, 0x80])
           open("/tmp/nrom-fixture.nes", "wb").write(rom)
           PY
-          build/n0rec-nes-runtime /tmp/nrom-fixture.nes --frames 1
+          build/n0rec-nes-runtime /tmp/nrom-fixture.nes --frames 1 --ppm /tmp/nrom.ppm
+          test -s /tmp/nrom.ppm
           build/n0rec-nes /tmp/nrom-fixture.nes --asm /tmp/nrom.asm --cfg /tmp/nrom.dot
           grep -q 'reset' /tmp/nrom.asm
           grep -q 'digraph MASTER844' /tmp/nrom.dot
