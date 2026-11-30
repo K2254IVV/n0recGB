@@ -102,10 +102,11 @@ int gb_load_rom_mem(const uint8_t *data, size_t size, const char *sav) {
     cram_size = mbc == 2 ? 512 : (rom[0x149] < 6 ? rs[rom[0x149]] : 0);
     if (mbc == 1 || mbc == 3 || mbc == 5) { if (!cram_size && (t == 2 || t == 3)) cram_size = 0x2000; }
     cram = calloc(1, cram_size ? cram_size : 1);
+    memset(mbc2_ram, 0x0F, sizeof mbc2_ram);
     snprintf(sav_path, sizeof sav_path, "%s", sav);
     if (has_battery && cram_size) {
         FILE *s = fopen(sav_path, "rb");
-        if (s) { size_t n = fread(cram, 1, cram_size, s); (void)n; fclose(s); }
+        if (s) { size_t n = fread(mbc == 2 ? mbc2_ram : cram, 1, cram_size, s); (void)n; fclose(s); }
     }
     /* цель задаётся при рекомпиляции (--target gb|gbc): GBC-режим только для gbc-цели и ROM с флагом CGB */
     gb_cgb = GEN_TARGET_CGB && (rom[0x143] & 0x80);
