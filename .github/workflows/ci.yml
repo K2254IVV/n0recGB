@@ -14,8 +14,30 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build GB recompiler
+      - name: Build compiler and C++ ROM Workshop
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
           build/n0rec-romtool selftest
+      - name: Install Qt6 runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qt6-base-dev qt6-multimedia-dev
+      - name: Build a generated Qt6 game project without embedding its ROM
+        run: |
+          python3 - <<'PY'
+          rom = bytearray(0x8000)
+          rom[0x134:0x13A] = b"N0REC!"
+          rom[0x147:0x14A] = bytes([0, 0, 0])
+          checksum = 0
+          for value in rom[0x134:0x14D]:
+              checksum = (checksum - value - 1) & 0xFF
+          rom[0x14D] = checksum
+          total = sum(rom) - rom[0x14E] - rom[0x14F]
+          rom[0x14E] = (total >> 8) & 0xFF
+          rom[0x14F] = total & 0xFF
+          open("/tmp/n0rec-fixture.gb", "wb").write(rom)
+          PY
+          build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-qt-project --target gb
+          cmake -S /tmp/n0rec-qt-project -B /tmp/n0rec-qt-build
+          cmake --build /tmp/n0rec-qt-build --parallel 2
