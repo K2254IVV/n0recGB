@@ -387,6 +387,8 @@ static uint8_t io_rd(uint16_t a) {
     case 0xFF05: return TIMA;
     case 0xFF06: return TMA;
     case 0xFF07: return TAC | 0xF8;
+    case 0xFF01: return SB;
+    case 0xFF02: return (uint8_t)(SC | (gb_cgb ? 0x7C : 0x7E));
     case 0xFF0F: return IFR | 0xE0;
     case 0xFF40: return LCDC;
     case 0xFF41: return 0x80 | (STAT & 0x78) | (LY == LYC ? 4 : 0) | ((LCDC & 0x80) ? ppu_mode : 0);
