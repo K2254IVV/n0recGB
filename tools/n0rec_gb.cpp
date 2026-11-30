@@ -387,7 +387,7 @@ static string loc_name(const Names &nm, int b, int a) {
 }
 
 static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads,
-                               const std::vector<uint32_t> &entry_keys, const Names &nm, string *names_tpl) {
+                               const std::vector<uint32_t> &entry_keys, const Names &nm, string *names_tpl, bool dragon1633) {
     // 1) корни функций: точки входа + цели CALL/RST
     std::set<uint32_t> roots;
     for (uint32_t k : entry_keys) if (ins.count(k)) roots.insert(k);
@@ -445,6 +445,35 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
     }
     std::map<uint32_t, std::vector<uint32_t>> nodes; // root -> узлы по порядку
     for (auto &kv : ins) if (owner.count(kv.first)) nodes[owner[kv.first]].push_back(kv.first);
+    // DRAGON1633: conservative semantic labels inferred from hardware-register usage.
+    // User-provided names always win; inferred labels carry their address to stay unique.
+    Names human_names = nm;
+    if (dragon1633) {
+        for (uint32_t root : roots) {
+            if (human_names.m.count(root)) continue;
+            std::map<string, int> score;
+            for (uint32_t key : nodes[root]) {
+                const string &body = ins.at(key).d.body;
+                auto has = [&](const char *needle) { return body.find(needle) != string::npos; };
+                if (has("0xFF00") || has("0xFF00+RC")) score["joypad_io"]++;
+                if (has("0xFF40") || has("0xFF41")) score["lcd_control"]++;
+                if (has("0xFF46")) score["oam_dma"]++;
+                if (has("0xFF01") || has("0xFF02")) score["serial_io"]++;
+                if (has("0xFF04") || has("0xFF05") || has("0xFF06") || has("0xFF07")) score["timer_io"]++;
+                if (has("0xFF10") || has("0xFF11") || has("0xFF12") || has("0xFF13") || has("0xFF14") ||
+                    has("0xFF16") || has("0xFF17") || has("0xFF18") || has("0xFF19") ||
+                    has("0xFF1A") || has("0xFF1B") || has("0xFF1C") || has("0xFF1D") || has("0xFF1E") ||
+                    has("0xFF20") || has("0xFF21") || has("0xFF22") || has("0xFF23") || has("0xFF24") || has("0xFF25") || has("0xFF26"))
+                    score["audio_registers"]++;
+                if (has("0x8000") || has("0x9FFF")) score["vram_transfer"]++;
+                if (has("0xA000") || has("0xBFFF")) score["cartridge_ram"]++;
+            }
+            string best; int best_score = 1;
+            for (const auto &candidate : score)
+                if (candidate.second > best_score) { best = candidate.first; best_score = candidate.second; }
+            if (!best.empty()) human_names.m[root] = best + F("_%04X", root & 0xFFFF);
+        }
+    }
     // fallthrough, который не совпал с соседом по порядку, тоже нуждается в метке
     for (auto &rv : nodes)
         for (size_t j = 0; j < rv.second.size(); j++) {
@@ -456,7 +485,7 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
 
     string o;
     auto w = [&](const string &x) { o += x; o += '\n'; };
-    w("/* Сгенерировано n0rec-gb (--style functions). Каждая функция = кусок кода ROM между CALL/RET.");
+    w("/* Сгенерировано n0rec-gb / DRAGON1633 (--style functions). Каждая функция = кусок кода ROM между CALL/RET.");
     w(" * fn_XXXX(pc) выполняет код и возвращает адрес, с которого надо продолжить (CALL/RET/переход в другую функцию).");
     w(" * Имена задаются файлом names.txt (--names). Данные ROM читаются через rd(), регистры - RA..RL, флаги FZ/FN/FH/FC. */");
     w("#include \"gb_rt.h\"");
@@ -465,7 +494,7 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
     w(F("const char *const GEN_ROM_TITLE = \"%s\";", rom.title.c_str()));
     w(F("const int GEN_NUM_INSTR = %d;", (int)ins.size()));
     w("");
-    for (uint32_t r : roots) w(F("static uint32_t %s(uint32_t pc);", fn_name(nm, ins.at(r).bank, ins.at(r).addr).c_str()));
+    for (uint32_t r : roots) w(F("static uint32_t %s(uint32_t pc);", fn_name(human_names, ins.at(r).bank, ins.at(r).addr).c_str()));
     w("");
     if (names_tpl) {
         *names_tpl = "; N0Rec names.txt: переименуй функции и метки, затем запусти n0rec-gb с --names names.txt\n"
@@ -694,7 +723,7 @@ static fs::path find_runtime(const char *argv0, const string &user) {
 }
 
 int main(int argc, char **argv) {
-    string rompath, out, seeds, disasm, cfgfile, rtdir, style = "functions", namesf, target;
+    string rompath, out, seeds, disasm, cfgfile, rtdir, style = "functions", namesf, target, humanizer = "dragon1633";
     bool no_recomp = false, embed = false;
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
@@ -706,6 +735,7 @@ int main(int argc, char **argv) {
         else if (a == "--runtime") rtdir = next();
         else if (a == "--style") style = next();
         else if (a == "--names") namesf = next();
+        else if (a == "--humanizer") humanizer = next();
         else if (a == "--target") target = next();
         else if (a == "--no-recomp") no_recomp = true;
         else if (a == "--embed-rom") embed = true;
@@ -713,7 +743,7 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "неизвестный флаг %s\n", a.c_str()); return 1; }
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--names names.txt] [--seeds f] [--disasm f] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--runtime dir]\n");
+        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds f] [--disasm f] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--runtime dir]\n");
         return 1;
     }
     std::ifstream f(rompath, std::ios::binary);
@@ -728,6 +758,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     g_target_cgb = target == "gbc";
+    if (humanizer != "dragon1633" && humanizer != "none") {
+        fprintf(stderr, "humanizer должен быть dragon1633 или none\n"); return 1;
+    }
 
     std::vector<std::pair<int, int>> sd;
     if (!seeds.empty()) {
@@ -758,7 +791,7 @@ int main(int argc, char **argv) {
         for (int v = 0; v < 0x40; v += 8) ek.push_back(KEY(0, v));
         for (auto &sdd : sd) ek.push_back(KEY(sdd.first, sdd.second));
         string tpl;
-        write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl));
+        write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl, humanizer == "dragon1633"));
         if (!fs::exists(np) && !tpl.empty()) write_file(np, tpl);
     }
     write_file(fs::path(out) / "gb_interp.c", emit_interp());
