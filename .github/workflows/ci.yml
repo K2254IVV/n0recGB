@@ -49,7 +49,7 @@ jobs:
         run: |
           python3 - <<'PY'
           rom = bytearray(16 + 16384 + 8192)
-          rom[0:4] = b"NES\\x1a"
+          rom[0:4] = b"NES\x1a"
           rom[4] = 1  # 16 KiB PRG
           rom[5] = 1  # 8 KiB CHR
           rom[16:20] = bytes([0xEA, 0x4C, 0x00, 0x80])  # NOP; JMP $8000
