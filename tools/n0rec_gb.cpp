@@ -292,11 +292,12 @@ static string lab(int b, int a) { return F("L%02X_%04X", b, a); }
 
 static int g_target_cgb = 0;
 
-static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads) {
+static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads, bool no_interpreter) {
     string o;
     auto w = [&](const string &s) { o += s; o += '\n'; };
     w("/* Сгенерировано n0rec-gb - не править руками. */");
     w("#include \"gb_rt.h\"");
+    if (no_interpreter) { w("#include <stdio.h>"); w("#include <stdlib.h>"); }
     w(F("const uint32_t GEN_ROM_CRC32 = 0x%08Xu;", rom.crc));
     w(F("const int GEN_TARGET_CGB = %d;", g_target_cgb));
     w(F("const char *const GEN_ROM_TITLE = \"%s\";", rom.title.c_str()));
@@ -307,7 +308,8 @@ static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &ins, const s
     w("dispatch:;");
     w("    switch (GB_KEY(pc)) {");
     for (auto &kv : ins) w(F("    case 0x%02X%04Xu: goto %s;", kv.second.bank, kv.second.addr, lab(kv.second.bank, kv.second.addr).c_str()));
-    w("    default: PC = pc; gb_interp_step(); pc = PC; goto dispatch;");
+    if (no_interpreter) w("    default: fprintf(stderr, \"N0Rec strict static mode: unresolved PC=%04X\\n\", (unsigned)pc); abort();");
+    else w("    default: PC = pc; gb_interp_step(); pc = PC; goto dispatch;");
     w("    }");
     std::set<uint32_t> after_ei;
     for (auto it = ins.begin(); it != ins.end(); ++it) {
@@ -387,7 +389,7 @@ static string loc_name(const Names &nm, int b, int a) {
 }
 
 static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads,
-                               const std::vector<uint32_t> &entry_keys, const Names &nm, string *names_tpl, bool dragon1633) {
+                               const std::vector<uint32_t> &entry_keys, const Names &nm, string *names_tpl, bool dragon1633, bool no_interpreter) {
     // 1) корни функций: точки входа + цели CALL/RST
     std::set<uint32_t> roots;
     for (uint32_t k : entry_keys) if (ins.count(k)) roots.insert(k);
@@ -489,6 +491,7 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
     w(" * fn_XXXX(pc) выполняет код и возвращает адрес, с которого надо продолжить (CALL/RET/переход в другую функцию).");
     w(" * Имена задаются файлом names.txt (--names). Данные ROM читаются через rd(), регистры - RA..RL, флаги FZ/FN/FH/FC. */");
     w("#include \"gb_rt.h\"");
+    if (no_interpreter) { w("#include <stdio.h>"); w("#include <stdlib.h>"); }
     w(F("const uint32_t GEN_ROM_CRC32 = 0x%08Xu;", rom.crc));
     w(F("const int GEN_TARGET_CGB = %d;", g_target_cgb));
     w(F("const char *const GEN_ROM_TITLE = \"%s\";", rom.title.c_str()));
@@ -555,7 +558,7 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
         w("}");
         w("");
     }
-    w("/* Диспетчер: по (банк, адрес) находит функцию; неизвестный код выполняет интерпретатор. */");
+    w(no_interpreter ? "/* Строгий статический диспетчер: неизвестные адреса завершают запуск. */" : "/* Диспетчер: по (банк, адрес) находит функцию; неизвестный код выполняет интерпретатор. */");
     w("void gb_run(void) {");
     w("    uint32_t pc = PC;");
     w("    for (;;) {");
@@ -563,7 +566,8 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
     for (uint32_t r : roots)
         for (uint32_t e : entries[r])
             w(F("        case 0x%02X%04Xu: pc = %s(pc); break;", e >> 16, e & 0xFFFF, fn_name(human_names, ins.at(r).bank, ins.at(r).addr).c_str()));
-    w("        default: PC = pc; gb_interp_step(); pc = PC; break;");
+    if (no_interpreter) w("        default: fprintf(stderr, \"N0Rec strict static mode: unresolved PC=%04X\\n\", (unsigned)pc); abort();");
+    else w("        default: PC = pc; gb_interp_step(); pc = PC; break;");
     w("        }");
     w("    }");
     w("}");
@@ -675,7 +679,7 @@ static string emit_rom_data(const Rom &rom) {
     return o;
 }
 
-static string emit_cmake(bool embed) {
+static string emit_cmake(bool embed, bool no_interpreter) {
     string o =
         "cmake_minimum_required(VERSION 3.16)\n"
         "project(game C CXX)\n"
@@ -685,24 +689,34 @@ static string emit_cmake(bool embed) {
         "# SDL3 is the game runtime; Qt6 is a separate first-launch menu.\n"
         "set(N0REC_FRONTEND \"sdl3\" CACHE STRING \"sdl3 (default) | headless\")\n"
         "option(N0REC_BUILD_LAUNCHER \"Build the Qt6 first-launch menu\" ON)\n"
-        "set(SRC game_gen.c gb_interp.c runtime/gb_rt.c runtime/apu.c runtime/config.c";
+        "set(SRC game_gen.c runtime/gb_rt.c runtime/apu.c runtime/config.c";
+    if (!no_interpreter) o += " gb_interp.c";
     if (embed) o += " rom_data.c";
-    o += ")\n"
-         "add_executable(game ${SRC} runtime/main.c)\n"
-         "if(N0REC_FRONTEND STREQUAL \"headless\")\n"
-         "  target_compile_definitions(game PRIVATE N0REC_HEADLESS)\n"
+    o += ")\n";
+    if (embed) {
+        o += "add_executable(game \${SRC} runtime/main.c)\nset(N0REC_GAME_TARGET game)\n";
+    } else {
+        o += "if(N0REC_BUILD_LAUNCHER)\n"
+             "  add_executable(game-runtime \${SRC} runtime/main.c)\n"
+             "  set(N0REC_GAME_TARGET game-runtime)\n"
+             "  find_package(Qt6 REQUIRED COMPONENTS Widgets)\n"
+             "  find_package(ZLIB REQUIRED)\n"
+             "  add_executable(game runtime/main_launcher.cpp)\n"
+             "  target_link_libraries(game PRIVATE Qt6::Widgets ZLIB::ZLIB)\n"
+             "else()\n"
+             "  add_executable(game \${SRC} runtime/main.c)\n"
+             "  set(N0REC_GAME_TARGET game)\n"
+             "endif()\n";
+    }
+    o += "if(N0REC_FRONTEND STREQUAL \"headless\")\n"
+         "  target_compile_definitions(\${N0REC_GAME_TARGET} PRIVATE N0REC_HEADLESS)\n"
          "else()\n"
          "  find_package(SDL3 REQUIRED CONFIG)\n"
-         "  target_link_libraries(game PRIVATE SDL3::SDL3)\n"
+         "  target_link_libraries(\${N0REC_GAME_TARGET} PRIVATE SDL3::SDL3)\n"
          "endif()\n"
-         "if(N0REC_BUILD_LAUNCHER)\n"
-         "  find_package(Qt6 REQUIRED COMPONENTS Widgets)\n"
-         "  add_executable(n0rec-launcher runtime/main_launcher.cpp)\n"
-         "  target_link_libraries(n0rec-launcher PRIVATE Qt6::Widgets)\n"
-         "endif()\n"
-         "target_include_directories(game PRIVATE runtime)\n"
-         "if(NOT MSVC AND NOT WIN32)\n  target_link_libraries(game PRIVATE m)\nendif()\n"
-         "if(NOT MSVC)\n  target_compile_options(game PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\nendif()\n";
+         "target_include_directories(\${N0REC_GAME_TARGET} PRIVATE runtime)\n"
+         "if(NOT MSVC AND NOT WIN32)\n  target_link_libraries(\${N0REC_GAME_TARGET} PRIVATE m)\nendif()\n"
+         "if(NOT MSVC)\n  target_compile_options(\${N0REC_GAME_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\nendif()\n";
     if (embed) o += "target_compile_definitions(game PRIVATE N0REC_EMBED_ROM)\n";
     return o;
 }
@@ -727,7 +741,7 @@ static fs::path find_runtime(const char *argv0, const string &user) {
 
 int main(int argc, char **argv) {
     string rompath, out, seeds, disasm, cfgfile, rtdir, style = "functions", namesf, target, humanizer = "dragon1633";
-    bool no_recomp = false, embed = false;
+    bool no_recomp = false, no_interpreter = false, embed = false;
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
         auto next = [&]() -> string { return i + 1 < argc ? argv[++i] : ""; };
@@ -741,12 +755,13 @@ int main(int argc, char **argv) {
         else if (a == "--humanizer") humanizer = next();
         else if (a == "--target") target = next();
         else if (a == "--no-recomp") no_recomp = true;
+        else if (a == "--no-interpreter") no_interpreter = true;
         else if (a == "--embed-rom") embed = true;
         else if (a[0] != '-') rompath = a;
         else { fprintf(stderr, "неизвестный флаг %s\n", a.c_str()); return 1; }
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds f] [--disasm f] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--runtime dir]\n");
+        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds f] [--disasm f] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] [--runtime dir]\n");
         return 1;
     }
     std::ifstream f(rompath, std::ios::binary);
@@ -760,6 +775,7 @@ int main(int argc, char **argv) {
                 data[0x143] == 0xC0 ? "только GBC" : data[0x143] == 0x80 ? "GBC с поддержкой GB" : "обычный GB");
         return 1;
     }
+    if (no_recomp && no_interpreter) { fprintf(stderr, "--no-interpreter requires static recompilation; remove --no-recomp\\n"); return 1; }
     g_target_cgb = target == "gbc";
     if (humanizer != "dragon1633" && humanizer != "none") {
         fprintf(stderr, "humanizer должен быть dragon1633 или none\n"); return 1;
@@ -785,7 +801,7 @@ int main(int argc, char **argv) {
     for (const char *n : {"gb_rt.h", "gb_rt.c", "apu.c", "config.h", "config.c", "main.c", "main_launcher.cpp"})
         fs::copy_file(rt / n, fs::path(out) / "runtime" / n, fs::copy_options::overwrite_existing);
     if (style == "flat") {
-        write_file(fs::path(out) / "game_gen.c", emit_c(rom, ins, heads));
+        write_file(fs::path(out) / "game_gen.c", emit_c(rom, ins, heads, no_interpreter));
     } else {
         Names nm = default_names();
         fs::path np = namesf.empty() ? fs::path(out) / "names.txt" : fs::path(namesf);
@@ -794,11 +810,11 @@ int main(int argc, char **argv) {
         for (int v = 0; v < 0x40; v += 8) ek.push_back(KEY(0, v));
         for (auto &sdd : sd) ek.push_back(KEY(sdd.first, sdd.second));
         string tpl;
-        write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl, humanizer == "dragon1633"));
+        write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl, humanizer == "dragon1633", no_interpreter));
         if (!fs::exists(np) && !tpl.empty()) write_file(np, tpl);
     }
     write_file(fs::path(out) / "gb_interp.c", emit_interp());
-    write_file(fs::path(out) / "CMakeLists.txt", emit_cmake(embed));
+    write_file(fs::path(out) / "CMakeLists.txt", emit_cmake(embed, no_interpreter));
     if (embed) write_file(fs::path(out) / "rom_data.c", emit_rom_data(rom));
     if (!disasm.empty()) write_file(disasm, emit_disasm(rom, ins));
     if (!cfgfile.empty()) write_file(cfgfile, emit_cfg_dot(rom, ins));
