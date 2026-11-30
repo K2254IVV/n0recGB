@@ -6,16 +6,17 @@
 ```
 cmake -S . -B build && cmake --build build                 # получаем build/n0rec-gb (C++17)
 build/n0rec-gb game.gb -o out --target gb|gbc --cfg out/cfg.dot # консольный рекомпилятор + CFG
-cmake -S out -B out/b && cmake --build out/b               # по умолчанию Qt6 runtime
-out/b/game                                                # Qt6 спросит ROM при первом запуске
+cmake -S out -B out/b && cmake --build out/b               # game (Qt6 picker) + game-runtime (SDL3)
+out/b/game                                                # Qt6 спросит ROM, сохранит его и запустит SDL3
 ```
 Фронтенд выбирается флагом CMake `-DN0REC_FRONTEND=`:
-* Qt6 First Launch Menu — отдельная программа `n0rec-launcher`: выбирает ROM и запускает игру. Qt6 не участвует в игровом цикле;
-* `sdl3` (по умолчанию) — собственно игровой runtime: окно, ввод, звук и эмуляция. Запускается через Qt6 launcher либо напрямую с путём ROM;
+* Qt6 First Launch Menu — исполняемый файл `game`: при отсутствии embedded ROM показывает только выбор `.gb/.gbc/.sgb` или `.zip`, безопасно извлекает ROM в каталог данных приложения и запускает `game-runtime`. Отдельных Settings нет;
+* `sdl3` (по умолчанию) — `game-runtime`, собственно игровой runtime: окно, ввод, звук и эмуляция. Qt6 не участвует в игровом цикле;
+* При `--embed-rom` Qt6 picker не собирается: `game` запускает встроенный ROM сразу.
 
 * `headless` — без окна, для тестов (`--frames N --ppm out.ppm --wav out.wav --press 350:S`).
 
-Важно: `n0rec-gb` всегда остаётся консольным инструментом. Qt6 — отдельное стартовое меню, SDL3 — игровой runtime. Компиляция рекомпа не открывает GUI. По умолчанию собираются `game` (SDL3) и `n0rec-launcher` (Qt6). Для тестов без окна: `cmake -S out -B out/b -DN0REC_FRONTEND=headless`.
+Важно: `n0rec-gb` всегда остаётся консольным инструментом. При обычной сборке `game` — Qt6-оболочка, `game-runtime` — SDL3-эмулятор. При `--embed-rom` собирается только `game` с встроенной игрой. Компиляция рекомпа не открывает GUI. Для тестов без окна: `cmake -S out -B out/b -DN0REC_FRONTEND=headless`.
 
 **`--target gb`** — DMG-сборка (монохром, палитры из config.ini), **`--target gbc`** — Game Boy Color (цвет, если ROM его поддерживает; обычные GB-игры идут с DMG-палитрами). Без флага рекомпилятор не работает и подсказывает значение по заголовку ROM.
 
@@ -27,7 +28,7 @@ ROM пользователь приносит свой, в репозитори�
 `--style flat`: один большой `gb_run()` с `goto` (старый режим, для сравнения).
 Оба режима проверены на побайтово одинаковый результат (кадры и звук).
 
-Интерпретатор (`gb_interp.c`) и рекомпилированный код делаются из **одной таблицы опкодов** в `tools/n0rec_gb.cpp`; интерпретатор — страховка для кода, который статически не найден (RAM-код, jump-таблицы). Цикл улучшения: `N0REC_SEEDS=seeds.txt ./game rom.gb`, затем `n0rec-gb ... --seeds seeds.txt`.
+Интерпретатор (`gb_interp.c`) и рекомпилированный код делаются из **одной таблицы опкодов** в `tools/n0rec_gb.cpp`; по умолчанию интерпретатор — страховка для кода, который статически не найден (RAM-код, jump-таблицы). `--no-interpreter` исключает `gb_interp.c` из сборки и делает неизвестный PC жёсткой ошибкой во время выполнения; это строгий режим, а не гарантия полного покрытия ROM. `--no-recomp` несовместим с `--no-interpreter`. Цикл улучшения: `N0REC_SEEDS=seeds.txt ./game rom.gb`, затем `n0rec-gb ... --seeds seeds.txt`.
 
 ## config.ini (рядом с exe)
 * `[Video]` WindowScale; **Filter**: `nearest` | `scale2x` | `scale3x` | `scale4x` | `eagle2x` | `bilinear` | `sharp`; **SpriteFilter** — фильтр *только для спрайтов*; **Effect**: `none` | `scanlines` | `lcdgrid`; **Aspect**: `integer` | `fit` | `stretch` | `16:9` и т.п. (widescreen — картинка растягивается до формата, не расширение мира игры); Fullscreen (borderless-фуллскрин на рабочем столе); Borderless (окно без рамки); SpriteLimit (0 = все 40, иначе 1..40; на железе 10 на строку). Alt+Enter / F11 — переключение фуллскрина. hq2x пока нет.
@@ -84,7 +85,8 @@ build/n0rec-romtool selftest
 * `gb_serial_set_exchange()` is the C ABI for a byte-level link peer; LAN transport and true bit-level clock synchronization are not implemented yet.
 * Qt6 is a separate first-launch menu (`n0rec-launcher`); SDL3 is the actual game runtime. The compiler remains CLI-only.
 
-## DRAGON1633 / MASTER844
+## DRAGON1633 / MASTER844 / NESRuntime
 
-* DRAGON1633 is the current SM83 function humanizer (`--humanizer dragon1633`): it preserves supplied symbols and conservatively infers address-qualified names from repeated hardware-register use (joypad, LCD, DMA, serial, timer, audio, VRAM and cartridge RAM). Use `--humanizer none` to disable those guesses. These are heuristics, not semantic proof.
-* MASTER844 (6502/NES) and a native NES runtime are not implemented yet. The C++ ROM Workshop can inspect iNES/NES 2.0 headers and patch images, but that is not a NES humanizer or emulator.
+* DRAGON1633 (`--humanizer dragon1633`) classifies SM83 functions by clusters of GB/GBC hardware-register accesses: joypad, serial, timer, LCD control/scroll/scanline, DMA, palettes, CGB VRAM/WRAM banks, HDMA, APU channels and cartridge banking/RAM. User symbols have priority. This remains heuristic naming, not semantic proof or complete decompilation.
+* MASTER844 is now an initial 6502/NES analysis tool: `n0rec-nes game.nes --asm game.asm --cfg game.dot` decodes reachable official 6502 instructions, builds a reachable CFG and adds conservative names for PPU/APU/controller/DMA I/O. It currently accepts NROM mapper 0 only and is not yet a static C recompiler.
+* NESRuntime has started as a headless NROM mapper 0 bring-up target: `n0rec-nes-runtime game.nes --frames 1`. It supports 16/32 KiB PRG and CHR ROM or CHR RAM, basic CPU bus/PPU registers and a first background framebuffer pass. CPU opcode coverage, PPU timing, sprites, APU/audio, controllers, interrupts and other mappers are incomplete; real-game compatibility is not claimed.
