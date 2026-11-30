@@ -47,6 +47,7 @@ jobs:
           # Strict static mode must not link the interpreter.
           build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-static --target gb --no-interpreter
           ! grep -q 'gb_interp.c' /tmp/n0rec-static/CMakeLists.txt
+          test ! -f /tmp/n0rec-static/gb_interp.c
           cmake -S /tmp/n0rec-static -B /tmp/n0rec-static-build -DN0REC_FRONTEND=headless
           cmake --build /tmp/n0rec-static-build --parallel 2
           # Embedded ROMs bypass the Qt6 picker entirely.
