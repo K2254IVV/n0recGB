@@ -44,3 +44,19 @@ jobs:
           cmake --build /tmp/n0rec-qt-build --parallel 2
           test -x /tmp/n0rec-qt-build/game
           test -x /tmp/n0rec-qt-build/game-runtime
+
+      - name: Smoke-test NESRuntime and MASTER844 with synthetic NROM
+        run: |
+          python3 - <<'PY'
+          rom = bytearray(16 + 16384 + 8192)
+          rom[0:4] = b"NES\\x1a"
+          rom[4] = 1  # 16 KiB PRG
+          rom[5] = 1  # 8 KiB CHR
+          rom[16:20] = bytes([0xEA, 0x4C, 0x00, 0x80])  # NOP; JMP $8000
+          rom[16 + 0x3FFC:16 + 0x3FFE] = bytes([0x00, 0x80])
+          open("/tmp/nrom-fixture.nes", "wb").write(rom)
+          PY
+          build/n0rec-nes-runtime /tmp/nrom-fixture.nes --frames 1
+          build/n0rec-nes /tmp/nrom-fixture.nes --asm /tmp/nrom.asm --cfg /tmp/nrom.dot
+          grep -q 'reset' /tmp/nrom.asm
+          grep -q 'digraph MASTER844' /tmp/nrom.dot
