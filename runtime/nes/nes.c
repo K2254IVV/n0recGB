@@ -249,6 +249,7 @@ int nes_load_ines(Nes *n,const char *path,char *err,size_t cap) {
     memset(n->ram,0,sizeof n->ram); memset(n->nametable,0,sizeof n->nametable); memset(n->palette,0,sizeof n->palette); memset(n->oam,0xff,sizeof n->oam);
     return nes_reset(n);
 }
+void nes_set_controller(Nes *n,uint8_t buttons){if(n)n->controller=buttons;}
 int nes_reset(Nes *n) { if(!n||!n->prg) return 0; n->a=n->x=n->y=0; n->sp=0xfd; n->p=I|U; n->cycles=0; n->frames=0; n->pc=(uint16_t)(rd(n,0xfffc)|(rd(n,0xfffd)<<8)); return 1; }
 int nes_run_frame(Nes *n) {
     if(!n||!n->prg) return 0;
