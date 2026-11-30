@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qt6-base-dev qt6-multimedia-dev
-      - name: Build a generated Qt6 game project without embedding its ROM
+      - name: Build generated game and Qt6 launcher without embedding its ROM
         run: |
           python3 - <<'PY'
           rom = bytearray(0x8000)
@@ -40,5 +40,5 @@ jobs:
           open("/tmp/n0rec-fixture.gb", "wb").write(rom)
           PY
           build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-qt-project --target gb
-          cmake -S /tmp/n0rec-qt-project -B /tmp/n0rec-qt-build
+          cmake -S /tmp/n0rec-qt-project -B /tmp/n0rec-qt-build -DN0REC_FRONTEND=headless
           cmake --build /tmp/n0rec-qt-build --parallel 2
