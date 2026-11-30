@@ -35,14 +35,18 @@ def gb_header(data: bytes | bytearray) -> dict:
         raise RomError("Game Boy image is shorter than its 0x150-byte header")
     if data[0x104:0x134] != bytes.fromhex(
         "CEED6666CC0D000B03730083000C000D0008111F8889000EDCCC6EE6DDDDD999BBBB67636E0EECCCDD"
+        "DC999FBBB9333E"
     ):
         # The logo check is advisory: homebrew and modified dumps may omit it.
         logo_ok = False
     else:
         logo_ok = True
-    title_bytes = data[0x134:0x144 if data[0x143] & 0x80 else 0x144]
-    title = title_bytes.split(b"\0", 1)[0].decode("ascii", "replace").strip()
     cgb_flag = data[0x143]
+    # On CGB-capable cartridges the title is 11 bytes; following bytes are
+    # manufacturer code and CGB flag, not part of the title.
+    title_end = 0x13F if cgb_flag & 0x80 else 0x144
+    title_bytes = data[0x134:title_end]
+    title = title_bytes.split(b"\0", 1)[0].decode("ascii", "replace").strip()
     cart = data[0x147]
     rom_code = data[0x148]
     ram_code = data[0x149]
@@ -202,7 +206,9 @@ def make_ips(original: bytes, modified: bytes) -> bytes:
         if start >= 0x454F46:
             raise RomError("IPS cannot encode offsets at or above 0x454F46")
         records += start.to_bytes(3, "big") + len(chunk).to_bytes(2, "big") + chunk
-    if max(len(original), len(modified)) > 0x454F46:
+    # Large ROMs are valid IPS inputs when bytes beyond the format limit
+    # are unchanged (or are removed by the final truncate-size field).
+    if len(modified) > limit and original[limit:len(modified)] != modified[limit:]:
         raise RomError("IPS cannot encode changed data beyond offset 0x454F45")
     result = b"PATCH" + records + b"EOF"
     if len(modified) != len(original):
