@@ -102,7 +102,7 @@ public:
         connect(launchButton, &QPushButton::clicked, this, [this] { launch(); });
         // Reuse a previously selected ROM on subsequent launcher starts.
         const QString saved = QCoreApplication::applicationDirPath() + "/game.gb";
-        if (QFileInfo::isFile(saved)) romPath->setText(saved);
+        if (QFileInfo(saved).isFile()) romPath->setText(saved);
         updateState();
     }
 };
