@@ -677,33 +677,33 @@ static string emit_rom_data(const Rom &rom) {
 
 static string emit_cmake(bool embed) {
     string o =
-        "cmake_minimum_required(VERSION 3.16)\\n"
-        "project(game C CXX)\\n"
-        "set(CMAKE_C_STANDARD 11)\\n"
-        "set(CMAKE_CXX_STANDARD 17)\\n"
-        "if(NOT CMAKE_BUILD_TYPE)\\n  set(CMAKE_BUILD_TYPE Release)\\nendif()\\n"
-        "# SDL3 is the game runtime; Qt6 is a separate first-launch menu.\\n"
-        "set(N0REC_FRONTEND \\"sdl3\\" CACHE STRING \\"sdl3 (default) | headless\")\\n"
-        "option(N0REC_BUILD_LAUNCHER \\"Build the Qt6 first-launch menu\\" ON)\\n"
+        "cmake_minimum_required(VERSION 3.16)\n"
+        "project(game C CXX)\n"
+        "set(CMAKE_C_STANDARD 11)\n"
+        "set(CMAKE_CXX_STANDARD 17)\n"
+        "if(NOT CMAKE_BUILD_TYPE)\n  set(CMAKE_BUILD_TYPE Release)\nendif()\n"
+        "# SDL3 is the game runtime; Qt6 is a separate first-launch menu.\n"
+        "set(N0REC_FRONTEND \"sdl3\" CACHE STRING \"sdl3 (default) | headless\")\n"
+        "option(N0REC_BUILD_LAUNCHER \"Build the Qt6 first-launch menu\" ON)\n"
         "set(SRC game_gen.c gb_interp.c runtime/gb_rt.c runtime/apu.c runtime/config.c";
     if (embed) o += " rom_data.c";
-    o += ")\\n"
-         "add_executable(game ${SRC} runtime/main.c)\\n"
-         "if(N0REC_FRONTEND STREQUAL \\"headless\\")\\n"
-         "  target_compile_definitions(game PRIVATE N0REC_HEADLESS)\\n"
-         "else()\\n"
-         "  find_package(SDL3 REQUIRED CONFIG)\\n"
-         "  target_link_libraries(game PRIVATE SDL3::SDL3)\\n"
-         "endif()\\n"
-         "if(N0REC_BUILD_LAUNCHER AND NOT N0REC_FRONTEND STREQUAL \\"headless\\")\\n"
-         "  find_package(Qt6 REQUIRED COMPONENTS Widgets)\\n"
-         "  add_executable(n0rec-launcher runtime/main_launcher.cpp)\\n"
-         "  target_link_libraries(n0rec-launcher PRIVATE Qt6::Widgets)\\n"
-         "endif()\\n"
-         "target_include_directories(game PRIVATE runtime)\\n"
-         "if(NOT MSVC AND NOT WIN32)\\n  target_link_libraries(game PRIVATE m)\\nendif()\\n"
-         "if(NOT MSVC)\\n  target_compile_options(game PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\\nendif()\\n";
-    if (embed) o += "target_compile_definitions(game PRIVATE N0REC_EMBED_ROM)\\n";
+    o += ")\n"
+         "add_executable(game ${SRC} runtime/main.c)\n"
+         "if(N0REC_FRONTEND STREQUAL \"headless\")\n"
+         "  target_compile_definitions(game PRIVATE N0REC_HEADLESS)\n"
+         "else()\n"
+         "  find_package(SDL3 REQUIRED CONFIG)\n"
+         "  target_link_libraries(game PRIVATE SDL3::SDL3)\n"
+         "endif()\n"
+         "if(N0REC_BUILD_LAUNCHER AND NOT N0REC_FRONTEND STREQUAL \"headless\")\n"
+         "  find_package(Qt6 REQUIRED COMPONENTS Widgets)\n"
+         "  add_executable(n0rec-launcher runtime/main_launcher.cpp)\n"
+         "  target_link_libraries(n0rec-launcher PRIVATE Qt6::Widgets)\n"
+         "endif()\n"
+         "target_include_directories(game PRIVATE runtime)\n"
+         "if(NOT MSVC AND NOT WIN32)\n  target_link_libraries(game PRIVATE m)\nendif()\n"
+         "if(NOT MSVC)\n  target_compile_options(game PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\nendif()\n";
+    if (embed) o += "target_compile_definitions(game PRIVATE N0REC_EMBED_ROM)\n";
     return o;
 }
 
