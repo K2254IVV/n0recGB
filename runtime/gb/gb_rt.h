@@ -4,6 +4,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+typedef uint8_t (*gb_serial_exchange_fn)(uint8_t outgoing, void *user);
+/* Serial bridge: callback runs on the emulation thread and must not block. */
+void gb_serial_set_exchange(gb_serial_exchange_fn fn, void *user);
+/* Camera backend adapter: 128x112 luminance frame, 0=black, 255=white. */
+void gb_camera_submit_luma(const uint8_t *pixels, size_t size);
+int gb_camera_take_luma(uint8_t *out, size_t size);
+
 /* ---- регистры SM83 (флаги отдельными байтами 0/1 - так быстрее и проще генерировать) ---- */
 extern uint8_t RA, RB, RC, RD, RE, RH, RL;
 extern uint8_t FZ, FN, FH, FC;
