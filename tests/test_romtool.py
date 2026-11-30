@@ -27,12 +27,15 @@ class RomToolTests(unittest.TestCase):
 
     def test_gb_checksum_recalculation(self):
         image = bytearray(0x8000)
-        image[0x134:0x13A] = b"TESTGB"
-        image[0x147] = 0
+        image[0x134:0x13F] = b"CAMERATEST1"
+        image[0x143] = 0x80
+        image[0x147] = 0xFC
         image[0x148] = 0
         image[0x149] = 0
         romtool.fix_gb_checksums(image)
         info = romtool.gb_header(image)
+        self.assertEqual(info["title"], "CAMERATEST1")
+        self.assertTrue(info["has_camera_hardware"])
         self.assertTrue(info["header_checksum"]["valid"])
         self.assertTrue(info["global_checksum"]["valid"])
 
