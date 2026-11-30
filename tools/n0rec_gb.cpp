@@ -501,14 +501,14 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
                      "; формат: [банк:]адрес имя   (rgbds .sym тоже подходит)\n";
         for (uint32_t r : roots) {
             const Ins &i = ins.at(r);
-            *names_tpl += F("%02X:%04X %s  ; %d инстр.\n", i.bank, i.addr, fn_name(nm, i.bank, i.addr).c_str(), (int)nodes[r].size());
+            *names_tpl += F("%02X:%04X %s  ; %d инстр.\n", i.bank, i.addr, fn_name(human_names, i.bank, i.addr).c_str(), (int)nodes[r].size());
         }
     }
     for (uint32_t r : roots) {
         const Ins &ri = ins.at(r);
         auto &ns = nodes[r];
-        w(F("/* ---- %s  (%02X:%04X, %d инстр.) ---- */", fn_name(nm, ri.bank, ri.addr).c_str(), ri.bank, ri.addr, (int)ns.size()));
-        w(F("static uint32_t %s(uint32_t pc) {", fn_name(nm, ri.bank, ri.addr).c_str()));
+        w(F("/* ---- %s  (%02X:%04X, %d инстр.) ---- */", fn_name(human_names, ri.bank, ri.addr).c_str(), ri.bank, ri.addr, (int)ns.size()));
+        w(F("static uint32_t %s(uint32_t pc) {", fn_name(human_names, ri.bank, ri.addr).c_str()));
         if (entries[r].size() > 1) {
             w("    switch (pc) {");
             for (uint32_t e : entries[r]) w(F("    case 0x%04X: goto %s;", e & 0xFFFF, loc_name(nm, e >> 16, e & 0xFFFF).c_str()));
@@ -562,7 +562,7 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
     w("        switch (GB_KEY(pc)) {");
     for (uint32_t r : roots)
         for (uint32_t e : entries[r])
-            w(F("        case 0x%02X%04Xu: pc = %s(pc); break;", e >> 16, e & 0xFFFF, fn_name(nm, ins.at(r).bank, ins.at(r).addr).c_str()));
+            w(F("        case 0x%02X%04Xu: pc = %s(pc); break;", e >> 16, e & 0xFFFF, fn_name(human_names, ins.at(r).bank, ins.at(r).addr).c_str()));
     w("        default: PC = pc; gb_interp_step(); pc = PC; break;");
     w("        }");
     w("    }");
