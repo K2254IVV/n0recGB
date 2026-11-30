@@ -46,7 +46,7 @@ ROM пользователь приносит свой, в репозитори�
 ## Ограничения / план
 * Фильтр спрайтов работает по слою спрайтов целиком; группировка в метаспрайты не делается.
 * Определение банков из банка 0 в 4000–7FFF — только при ROM на 2 банка, иначе через seeds.
-* MBC2/6/7 — нет. RTC MBC3 есть (хранится в .sav, время по часам ПК), но не проверялся на реальной игре. Тайминги по инструкциям, а не по обращениям к памяти.
+* MBC2 (512×4-bit RAM, ROM banking, battery save) реализован; MBC6/MBC7 пока нет. RTC MBC3 есть (хранится в .sav, время по часам ПК), но не проверялся на реальной игре. Тайминги по инструкциям, а не по обращениям к памяти.
 * Дальше: hq2x, доводка APU по dmg_sound, mooneye/acid2, затем GBA, NES, SNES.
 
 Тесты: `tests/run_blargg.sh /путь/к/cpu_instrs/individual`.
@@ -80,4 +80,10 @@ build/n0rec-romtool selftest
 * MBC2 nibble RAM and ROM banking are implemented in the GB runtime.
 * Serial transfer timing now follows the internal-clock path (normal speed and CGB fast mode). A non-blocking C callback can bridge completed bytes to a local/remote link peer. Set `N0REC_SERIAL_STDOUT=1` to opt into the old debug-console output when no peer is connected.
 * Camera backend ABI accepts one 128x112 luminance frame. This is an adapter boundary only: the MBC camera register/capture protocol is not yet implemented, so this alone does not make Pocket Camera games functional.
+* `gb_serial_set_exchange()` is the C ABI for a byte-level link peer; LAN transport and true bit-level clock synchronization are not implemented yet.
 * Qt6 is the default generated frontend; `n0rec-gb` itself remains CLI-only.
+
+## DRAGON1633 / MASTER844
+
+* DRAGON1633 is the current SM83 function humanizer (`--humanizer dragon1633`): it preserves supplied symbols and conservatively infers address-qualified names from repeated hardware-register use (joypad, LCD, DMA, serial, timer, audio, VRAM and cartridge RAM). Use `--humanizer none` to disable those guesses. These are heuristics, not semantic proof.
+* MASTER844 (6502/NES) and a native NES runtime are not implemented yet. The C++ ROM Workshop can inspect iNES/NES 2.0 headers and patch images, but that is not a NES humanizer or emulator.
