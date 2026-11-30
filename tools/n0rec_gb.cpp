@@ -602,16 +602,16 @@ static string emit_disasm(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
 }
 
 static string emit_cfg_dot(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
-    string o = "digraph N0RecCFG {\\n  graph [rankdir=TB, fontname=monospace];\\n  node [shape=box, fontname=monospace];\\n";
+    string o = "digraph N0RecCFG {\n  graph [rankdir=TB, fontname=monospace];\n  node [shape=box, fontname=monospace];\n";
     auto node = [&](uint32_t key) { return F("n_%02X_%04X", key >> 16, key & 0xFFFF); };
     auto edge = [&](uint32_t from, uint32_t to, const char *label, const char *style) {
-        o += F("  %s -> %s [label=\\\"%s\\\", style=%s];\\n", node(from).c_str(), node(to).c_str(), label, style);
+        o += F("  %s -> %s [label=\"%s\", style=%s];\n", node(from).c_str(), node(to).c_str(), label, style);
     };
     bool dynamic = false;
     for (const auto &kv : ins) {
         const Ins &i = kv.second;
-        string label = F("%02X:%04X\\\\n%s", i.bank, i.addr, i.d.asm_.c_str());
-        o += F("  %s [label=\\\"%s\\\"];\\n", node(kv.first).c_str(), label.c_str());
+        string label = F("%02X:%04X\\n%s", i.bank, i.addr, i.d.asm_.c_str());
+        o += F("  %s [label=\"%s\"];\n", node(kv.first).c_str(), label.c_str());
         const Flow &fl = i.d.fl;
         if (fl.has && fl.tgt >= 0) {
             int tb = rom.ctx_bank(fl.tgt, i.bank);
@@ -622,7 +622,7 @@ static string emit_cfg_dot(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
             }
         } else if (fl.has && (fl.kind == "ret" || fl.kind == "dyn")) {
             dynamic = true;
-            o += F("  %s -> runtime_target [label=\\\"%s\\\", style=dotted];\\n", node(kv.first).c_str(), fl.kind == "ret" ? "stack return" : "indirect jump");
+            o += F("  %s -> runtime_target [label=\"%s\", style=dotted];\n", node(kv.first).c_str(), fl.kind == "ret" ? "stack return" : "indirect jump");
         }
         bool term = fl.has && fl.term;
         if (!term) {
@@ -633,8 +633,8 @@ static string emit_cfg_dot(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
             }
         }
     }
-    if (dynamic) o += "  runtime_target [shape=ellipse, style=dashed, label=\\\"runtime / unresolved target\\\"];\\n";
-    o += "}\\n";
+    if (dynamic) o += "  runtime_target [shape=ellipse, style=dashed, label=\"runtime / unresolved target\"];\n";
+    o += "}\n";
     return o;
 }
 
