@@ -695,7 +695,7 @@ static string emit_cmake(bool embed) {
          "  find_package(SDL3 REQUIRED CONFIG)\n"
          "  target_link_libraries(game PRIVATE SDL3::SDL3)\n"
          "endif()\n"
-         "if(N0REC_BUILD_LAUNCHER AND NOT N0REC_FRONTEND STREQUAL \"headless\")\n"
+         "if(N0REC_BUILD_LAUNCHER)\n"
          "  find_package(Qt6 REQUIRED COMPONENTS Widgets)\n"
          "  add_executable(n0rec-launcher runtime/main_launcher.cpp)\n"
          "  target_link_libraries(n0rec-launcher PRIVATE Qt6::Widgets)\n"
