@@ -2,6 +2,7 @@
  * джойпад, прерывания, HDMA, double speed. Звук: apu.c. */
 #include "gb_rt.h"
 #include <string.h>
+#include <stdatomic.h>
 #include <time.h>
 #include "config.h"
 
@@ -30,6 +31,7 @@ static gb_serial_exchange_fn serial_exchange;
 static void *serial_exchange_user;
 static uint8_t camera_luma[128 * 112];
 static int camera_frame_ready;
+static atomic_flag camera_lock = ATOMIC_FLAG_INIT;
 static uint32_t rom_off1 = 0x4000;
 static char sav_path[1024];
 
@@ -617,5 +619,17 @@ uint32_t gb_rom_crc32(void) {
 
 /* Optional peripheral bridges. Callbacks run on the emulation thread and must not block. */
 void gb_serial_set_exchange(gb_serial_exchange_fn fn, void *user) { serial_exchange = fn; serial_exchange_user = user; }
-void gb_camera_submit_luma(const uint8_t *pixels, size_t size) { if (!pixels || size != sizeof camera_luma) { camera_frame_ready = 0; return; } memcpy(camera_luma, pixels, sizeof camera_luma); camera_frame_ready = 1; }
-int gb_camera_take_luma(uint8_t *out, size_t size) { if (!out || size < sizeof camera_luma || !camera_frame_ready) return 0; memcpy(out, camera_luma, sizeof camera_luma); camera_frame_ready = 0; return 1; }
+void gb_camera_submit_luma(const uint8_t *pixels, size_t size) {
+    while (atomic_flag_test_and_set_explicit(&camera_lock, memory_order_acquire)) {}
+    if (!pixels || size != sizeof camera_luma) camera_frame_ready = 0;
+    else { memcpy(camera_luma, pixels, sizeof camera_luma); camera_frame_ready = 1; }
+    atomic_flag_clear_explicit(&camera_lock, memory_order_release);
+}
+int gb_camera_take_luma(uint8_t *out, size_t size) {
+    if (!out || size < sizeof camera_luma) return 0;
+    while (atomic_flag_test_and_set_explicit(&camera_lock, memory_order_acquire)) {}
+    int ready = camera_frame_ready;
+    if (ready) { memcpy(out, camera_luma, sizeof camera_luma); camera_frame_ready = 0; }
+    atomic_flag_clear_explicit(&camera_lock, memory_order_release);
+    return ready;
+}
