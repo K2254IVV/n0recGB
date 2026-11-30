@@ -84,7 +84,7 @@ int main(int argc,char**argv){
             if(!strcmp(dec.flow,"branch")){in.target=(uint16_t)(pc+2+(int8_t)byte(prg,pc+1));in.has_target=true;q.push(in.target);}
             else if(!strcmp(dec.flow,"call")||!strcmp(dec.flow,"jmp")){in.target=word(prg,pc+1);in.has_target=true;q.push(in.target);if(!strcmp(dec.flow,"call"))routine_roots.insert(in.target);}
             ins[pc]=in;
-            if(!strcmp(dec.flow,"ret")||!strcmp(dec.flow,"jmp"))break;
+            if(!strcmp(dec.flow,"ret")||!strcmp(dec.flow,"jmp")||!strcmp(dec.flow,"jmp-indirect"))break;
             pc=(uint16_t)(pc+dec.len);
         }
     }
@@ -108,10 +108,8 @@ int main(int argc,char**argv){
             if(a==0x4014)dma++;
             const uint16_t next=(uint16_t)(pc+i.d.len);
             if(!strcmp(i.d.flow,"ret"))continue;
-            if(!strcmp(i.d.flow,"jmp")){
-                if(i.has_target&&strcmp(i.d.flow,"jmp-indirect"))work.push(i.target);
-                continue;
-            }
+            if(!strcmp(i.d.flow,"jmp")){ if(i.has_target)work.push(i.target); continue; }
+            if(!strcmp(i.d.flow,"jmp-indirect"))continue;
             if(!strcmp(i.d.flow,"branch")&&i.has_target)work.push(i.target);
             // JSR is a call edge, not part of the caller's own routine body.
             if(ins.count(next))work.push(next);
@@ -127,7 +125,7 @@ int main(int argc,char**argv){
     std::ostringstream dot;dot<<"digraph MASTER844 {\n  graph [rankdir=TB];\n  node [shape=box,fontname=monospace];\n";
     for(auto &kv:ins){const Ins&i=kv.second;dot<<"  n"<<std::hex<<i.pc<<" [label=\""<<i.d.name<<" $"<<i.pc<<"\"];\n";
         if(i.has_target&&ins.count(i.target))dot<<"  n"<<i.pc<<" -> n"<<i.target<<" [label=\""<<i.d.flow<<"\"];\n";
-        if(strcmp(i.d.flow,"ret")&&strcmp(i.d.flow,"jmp")&&ins.count((uint16_t)(i.pc+i.d.len)))dot<<"  n"<<i.pc<<" -> n"<<(uint16_t)(i.pc+i.d.len)<<";\n";
+        if(strcmp(i.d.flow,"ret")&&strcmp(i.d.flow,"jmp")&&strcmp(i.d.flow,"jmp-indirect")&&ins.count((uint16_t)(i.pc+i.d.len)))dot<<"  n"<<i.pc<<" -> n"<<(uint16_t)(i.pc+i.d.len)<<";\n";
     }dot<<"}\n";
     if(!asmPath.empty()){std::ofstream o(asmPath);o<<as.str();}
     if(!cfgPath.empty()){std::ofstream o(cfgPath);o<<dot.str();}
