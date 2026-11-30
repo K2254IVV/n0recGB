@@ -5,7 +5,7 @@
 ## Сборка рекомпилятора и проекта игры
 ```
 cmake -S . -B build && cmake --build build                 # получаем build/n0rec-gb (C++17)
-build/n0rec-gb game.gb -o out --target gb|gbc              # -> готовый проект игры (цель указывать обязательно)
+build/n0rec-gb game.gb -o out --target gb|gbc --cfg out/cfg.dot # проект + граф CFG
 cmake -S out -B out/b && cmake --build out/b               # Linux ELF / Windows exe
 out/b/game game.gb
 ```
@@ -68,5 +68,5 @@ This is the first ROM-editing layer, not yet a full scriptable translation pipel
 
 Run synthetic regression tests (no commercial ROMs required):
 ```bash
-python3 -m unittest tests/test_romtool.py
+python3 tests/test_romtool.py
 ```
