@@ -1,0 +1,733 @@
+// N0Rec / GB: статический рекомпилятор Game Boy (SM83) ROM -> готовый C-проект (CMake) на SDL3.
+//
+//   n0rec-gb game.gb -o out [--seeds seeds.txt] [--disasm game.asm] [--embed-rom] [--no-recomp]
+//
+// Результат в out/: game_gen.c (рекомпилированный код), gb_interp.c (интерпретатор для кода, который
+// не нашёлся статически), runtime/ (копия рантайма), CMakeLists.txt. Собирается в ELF/exe:
+//   cmake -S out -B out/build && cmake --build out/build
+#include <algorithm>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using std::string;
+
+#ifndef N0REC_RUNTIME_DIR
+#define N0REC_RUNTIME_DIR ""
+#endif
+
+static string F(const char *f, ...) {
+    char buf[2048];
+    va_list a;
+    va_start(a, f);
+    vsnprintf(buf, sizeof buf, f, a);
+    va_end(a);
+    return buf;
+}
+
+static const char *R8[8] = {"RB", "RC", "RD", "RE", "RH", "RL", "(HL)", "RA"};
+static const char *R8N[8] = {"b", "c", "d", "e", "h", "l", "[hl]", "a"};
+static const char *R16[4] = {"BC", "DE", "HL", "SP"};
+static const char *R16N[4] = {"bc", "de", "hl", "sp"};
+static const char *R16S[4] = {"BC", "DE", "HL", "AF"};
+static const char *R16SN[4] = {"bc", "de", "hl", "af"};
+static const char *CC[4] = {"!FZ", "FZ", "!FC", "FC"};
+static const char *CCN[4] = {"nz", "z", "nc", "c"};
+static const char *ALU[8] = {"ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP"};
+static const char *ALUN[8] = {"add a,", "adc a,", "sub a,", "sbc a,", "and a,", "xor a,", "or a,", "cp a,"};
+static const char *ROT[8] = {"RLC", "RRC", "RL", "RR", "SLA", "SRA", "SWAP", "SRL"};
+static const char *ROTN[8] = {"rlc", "rrc", "rl", "rr", "sla", "sra", "swap", "srl"};
+
+static string rget(int i) { return i == 6 ? "rd(HL)" : R8[i]; }
+static string rset(int i, const string &v) { return i == 6 ? F("wr(HL,%s);", v.c_str()) : F("%s=%s;", R8[i], v.c_str()); }
+static string r16set(int i, const string &v) {
+    static const char *fmt[4] = {"SETBC(%s);", "SETDE(%s);", "SETHL(%s);", "SP=%s;"};
+    return F(fmt[i], v.c_str());
+}
+
+// Контекст декодирования: static -> литералы, иначе C-выражения для интерпретатора.
+struct X {
+    bool st;
+    int pc = 0, n8i = 0, n16i = 0, e8i = 0, jri = -1;
+    string n8, n16, e8, jr, nxt1, nxt3;
+    X(int pc_, int b1, int b2, bool st_) : st(st_), pc(pc_) {
+        if (st) {
+            n8i = b1;
+            n16i = b1 | (b2 << 8);
+            n8 = F("0x%02X", b1);
+            n16 = F("0x%04X", n16i);
+            e8i = b1 >= 128 ? b1 - 256 : b1;
+            e8 = F("(%d)", e8i);
+            jri = (pc + 2 + e8i) & 0xFFFF;
+            jr = F("0x%04X", jri);
+            nxt1 = F("0x%04X", (pc + 1) & 0xFFFF);
+            nxt3 = F("0x%04X", (pc + 3) & 0xFFFF);
+        } else {
+            n8 = "n8";
+            n16 = "n16";
+            e8 = "((int8_t)n8)";
+            jr = "(uint16_t)(pc0+2+(int8_t)n8)";
+            nxt1 = "(uint16_t)(pc0+1)";
+            nxt3 = "(uint16_t)(pc0+3)";
+        }
+    }
+    string h8() const { return st ? F("$%02x", n8i) : "?"; }
+    string h16() const { return st ? F("$%04x", n16i) : "?"; }
+    string hjr() const { return st ? F("$%04x", jri) : "?"; }
+    string se8() const { return st ? F("%d", e8i) : "?"; }
+};
+
+struct Flow {
+    bool has = false;
+    string cond;  // пусто = безусловно
+    int tgt = -1; // -1 = динамическая цель
+    string expr, pre, kind;
+    int extra = 0;
+    bool term = false;
+};
+
+struct Dec {
+    bool valid = false, halt = false;
+    int len = 0, cyc = 0;
+    string asm_, body;
+    Flow fl;
+};
+
+static Flow mkflow(const string &cond, int tgt, const string &expr, int extra, const string &pre, bool term, const char *kind) {
+    Flow f;
+    f.has = true; f.cond = cond; f.tgt = tgt; f.expr = expr; f.extra = extra; f.pre = pre; f.term = term; f.kind = kind;
+    return f;
+}
+
+static Dec decode(int op, const X &x, int cb = 0) {
+    int xx = op >> 6, y = (op >> 3) & 7, z = op & 7, p = y >> 1, q = y & 1;
+    bool hl = (z == 6);
+    Dec d;
+    auto R = [&](int l, int c, const string &a, const string &b = "", Flow fl = Flow(), bool halt = false) {
+        d.valid = true; d.len = l; d.cyc = c; d.asm_ = a; d.body = b; d.fl = fl; d.halt = halt;
+        return d;
+    };
+    if (xx == 0) {
+        if (z == 0) {
+            if (y == 0) return R(1, 4, "nop");
+            if (y == 1) return R(3, 20, F("ld [%s],sp", x.h16().c_str()), F("wr16(%s,SP);", x.n16.c_str()));
+            if (y == 2) return R(2, 4, "stop", "gb_stop();");
+            if (y == 3) return R(2, 12, "jr " + x.hjr(), "", mkflow("", x.jri, x.jr, 0, "", true, "jmp"));
+            return R(2, 8, F("jr %s,%s", CCN[y - 4], x.hjr().c_str()), "", mkflow(CC[y - 4], x.jri, x.jr, 4, "", false, "jmp"));
+        }
+        if (z == 1) {
+            if (q == 0) return R(3, 12, F("ld %s,%s", R16N[p], x.h16().c_str()), r16set(p, x.n16));
+            return R(1, 8, F("add hl,%s", R16N[p]), F("ADD_HL(%s);", R16[p]));
+        }
+        if (z == 2) {
+            static const char *wa[4] = {"wr(BC,RA);", "wr(DE,RA);", "wr(HL,RA);SETHL(HL+1);", "wr(HL,RA);SETHL(HL-1);"};
+            static const char *wn[4] = {"ld [bc],a", "ld [de],a", "ld [hl+],a", "ld [hl-],a"};
+            static const char *ra[4] = {"RA=rd(BC);", "RA=rd(DE);", "RA=rd(HL);SETHL(HL+1);", "RA=rd(HL);SETHL(HL-1);"};
+            static const char *rn[4] = {"ld a,[bc]", "ld a,[de]", "ld a,[hl+]", "ld a,[hl-]"};
+            return q == 0 ? R(1, 8, wn[p], wa[p]) : R(1, 8, rn[p], ra[p]);
+        }
+        if (z == 3) {
+            const char *dd = q == 0 ? "+1" : "-1";
+            return R(1, 8, F("%s %s", q == 0 ? "inc" : "dec", R16N[p]), r16set(p, F("(uint16_t)(%s%s)", R16[p], dd)));
+        }
+        if (z == 4) return R(1, hl ? 12 : 4, F("inc %s", R8N[y]), rset(y, F("INC8(%s)", rget(y).c_str())));
+        if (z == 5) return R(1, hl ? 12 : 4, F("dec %s", R8N[y]), rset(y, F("DEC8(%s)", rget(y).c_str())));
+        if (z == 6) return R(2, hl ? 12 : 8, F("ld %s,%s", R8N[y], x.h8().c_str()), rset(y, x.n8));
+        static const char *names[8] = {"rlca", "rrca", "rla", "rra", "daa", "cpl", "scf", "ccf"};
+        static const char *code[8] = {"OP_RLCA();", "OP_RRCA();", "OP_RLA();", "OP_RRA();", "OP_DAA();",
+                                      "RA=~RA;FN=1;FH=1;", "FN=0;FH=0;FC=1;", "FC=!FC;FN=0;FH=0;"};
+        return R(1, 4, names[y], code[y]);
+    }
+    if (xx == 1) {
+        if (op == 0x76) return R(1, 4, "halt", "gb_halt();", Flow(), true);
+        return R(1, (y == 6 || z == 6) ? 8 : 4, F("ld %s,%s", R8N[y], R8N[z]), rset(y, rget(z)));
+    }
+    if (xx == 2) return R(1, hl ? 8 : 4, F("%s%s", ALUN[y], R8N[z]), F("ALU_%s(%s);", ALU[y], rget(z).c_str()));
+    // xx == 3
+    if (z == 0) {
+        if (y < 4) return R(1, 8, F("ret %s", CCN[y]), "", mkflow(CC[y], -1, "POP16()", 12, "", false, "ret"));
+        if (y == 4) return R(2, 12, F("ldh [%s],a", x.h8().c_str()), F("wr(0xFF00+%s,RA);", x.n8.c_str()));
+        if (y == 5) return R(2, 16, F("add sp,%s", x.se8().c_str()), F("OP_ADDSP(%s);", x.e8.c_str()));
+        if (y == 6) return R(2, 12, F("ldh a,[%s]", x.h8().c_str()), F("RA=rd(0xFF00+%s);", x.n8.c_str()));
+        return R(2, 12, F("ld hl,sp+%s", x.se8().c_str()), F("OP_LDHLSP(%s);", x.e8.c_str()));
+    }
+    if (z == 1) {
+        if (q == 0) {
+            if (p == 3) return R(1, 12, "pop af", "SETAF(POP16());");
+            return R(1, 12, F("pop %s", R16SN[p]), F("{uint16_t v=POP16();SET%s(v);}", R16S[p]));
+        }
+        if (p == 0) return R(1, 16, "ret", "", mkflow("", -1, "POP16()", 0, "", true, "ret"));
+        if (p == 1) return R(1, 16, "reti", "IME=1;", mkflow("", -1, "POP16()", 0, "", true, "ret"));
+        if (p == 2) return R(1, 4, "jp hl", "", mkflow("", -1, "HL", 0, "", true, "dyn"));
+        return R(1, 8, "ld sp,hl", "SP=HL;");
+    }
+    if (z == 2) {
+        if (y < 4) return R(3, 12, F("jp %s,%s", CCN[y], x.h16().c_str()), "", mkflow(CC[y], x.st ? x.n16i : -1, x.n16, 4, "", false, "jmp"));
+        if (y == 4) return R(1, 8, "ld [c],a", "wr(0xFF00+RC,RA);");
+        if (y == 5) return R(3, 16, F("ld [%s],a", x.h16().c_str()), F("wr(%s,RA);", x.n16.c_str()));
+        if (y == 6) return R(1, 8, "ld a,[c]", "RA=rd(0xFF00+RC);");
+        return R(3, 16, F("ld a,[%s]", x.h16().c_str()), F("RA=rd(%s);", x.n16.c_str()));
+    }
+    if (z == 3) {
+        if (y == 0) return R(3, 16, "jp " + x.h16(), "", mkflow("", x.st ? x.n16i : -1, x.n16, 0, "", true, "jmp"));
+        if (y == 1) {
+            int xc = cb >> 6, yc = (cb >> 3) & 7, zc = cb & 7;
+            bool hlc = (zc == 6);
+            if (xc == 0) return R(2, hlc ? 16 : 8, F("%s %s", ROTN[yc], R8N[zc]), rset(zc, F("X_%s(%s)", ROT[yc], rget(zc).c_str())));
+            if (xc == 1) return R(2, hlc ? 12 : 8, F("bit %d,%s", yc, R8N[zc]), F("BIT(%d,%s);", yc, rget(zc).c_str()));
+            if (xc == 2) return R(2, hlc ? 16 : 8, F("res %d,%s", yc, R8N[zc]), rset(zc, F("(uint8_t)(%s&~(1<<%d))", rget(zc).c_str(), yc)));
+            return R(2, hlc ? 16 : 8, F("set %d,%s", yc, R8N[zc]), rset(zc, F("(uint8_t)(%s|(1<<%d))", rget(zc).c_str(), yc)));
+        }
+        if (y == 6) return R(1, 4, "di", "IME=0;ei_pend=0;");
+        if (y == 7) return R(1, 4, "ei", "ei_pend=1;");
+        return d; // invalid
+    }
+    if (z == 4) {
+        if (y < 4)
+            return R(3, 12, F("call %s,%s", CCN[y], x.h16().c_str()), "",
+                     mkflow(CC[y], x.st ? x.n16i : -1, x.n16, 12, F("PUSH16(%s);", x.nxt3.c_str()), false, "call"));
+        return d;
+    }
+    if (z == 5) {
+        if (q == 0) return R(1, 16, F("push %s", R16SN[p]), F("PUSH16(%s);", R16S[p]));
+        if (p == 0)
+            return R(3, 24, "call " + x.h16(), "", mkflow("", x.st ? x.n16i : -1, x.n16, 0, F("PUSH16(%s);", x.nxt3.c_str()), false, "call"));
+        return d;
+    }
+    if (z == 6) return R(2, 8, F("%s%s", ALUN[y], x.h8().c_str()), F("ALU_%s(%s);", ALU[y], x.n8.c_str()));
+    return R(1, 16, F("rst $%02x", y * 8), "", mkflow("", y * 8, F("0x%04X", y * 8), 0, F("PUSH16(%s);", x.nxt1.c_str()), false, "call"));
+}
+
+// ---------------------------------------------------------------- ROM
+static uint32_t crc32_of(const std::vector<uint8_t> &d) {
+    uint32_t t[256];
+    for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; t[i] = c; }
+    uint32_t c = 0xFFFFFFFFu;
+    for (uint8_t b : d) c = t[(c ^ b) & 255] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+struct Rom {
+    std::vector<uint8_t> data;
+    int nbanks = 2, cart = 0;
+    string title;
+    uint32_t crc = 0;
+    explicit Rom(std::vector<uint8_t> d) : data(std::move(d)) {
+        nbanks = std::max<int>(2, (int)(data.size() / 0x4000));
+        cart = data[0x147];
+        for (int i = 0x134; i < 0x143 && data[i]; i++) {
+            char c = (char)data[i];
+            title += (c >= 32 && c < 127 && c != '"' && c != '\\') ? c : '_';
+        }
+        crc = crc32_of(data);
+    }
+    int byte(int bank, int addr) const {
+        size_t off;
+        if (addr < 0x4000) off = addr;
+        else if (addr < 0x8000) off = (size_t)bank * 0x4000 + (addr - 0x4000);
+        else return -1;
+        return off < data.size() ? data[off] : -1;
+    }
+    int ctx_bank(int tgt, int cur) const {
+        if (tgt >= 0x8000) return -1;
+        if (tgt < 0x4000) return 0;
+        if (cur >= 1) return cur;
+        return nbanks == 2 ? 1 : -1;
+    }
+};
+
+struct Ins {
+    int bank, addr;
+    Dec d;
+    std::vector<uint8_t> raw;
+};
+static uint32_t KEY(int b, int a) { return ((uint32_t)b << 16) | (uint32_t)a; }
+
+static void discover(const Rom &rom, const std::vector<std::pair<int, int>> &seeds, std::map<uint32_t, Ins> &ins, std::set<uint32_t> &heads) {
+    std::vector<std::pair<int, int>> work;
+    std::vector<int> entries = {0x100, 0, 8, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50, 0x58, 0x60};
+    for (int a : entries) { work.push_back({0, a}); heads.insert(KEY(0, a)); }
+    for (auto &s : seeds) { work.push_back(s); heads.insert(KEY(s.first, s.second)); }
+    while (!work.empty()) {
+        auto [bank, addr] = work.back();
+        work.pop_back();
+        for (;;) {
+            if (ins.count(KEY(bank, addr))) break;
+            int op = rom.byte(bank, addr);
+            if (op < 0) break;
+            int b1 = std::max(0, rom.byte(bank, addr + 1)), b2 = std::max(0, rom.byte(bank, addr + 2));
+            Dec d = decode(op, X(addr, b1, b2, true), op == 0xCB ? b1 : 0);
+            if (!d.valid) break;
+            Ins i;
+            i.bank = bank; i.addr = addr; i.d = d;
+            for (int k = 0; k < d.len; k++) i.raw.push_back((uint8_t)std::max(0, rom.byte(bank, addr + k)));
+            ins[KEY(bank, addr)] = i;
+            int nxt = addr + d.len;
+            if (d.fl.has) {
+                int t = d.fl.tgt;
+                if (t >= 0) {
+                    int tb = rom.ctx_bank(t, bank);
+                    if (tb >= 0) { heads.insert(KEY(tb, t)); work.push_back({tb, t}); }
+                }
+                if (!d.fl.cond.empty() || d.fl.kind == "call") heads.insert(KEY(bank, nxt));
+                if (d.fl.term) break;
+            }
+            if (d.halt) heads.insert(KEY(bank, nxt));
+            addr = nxt;
+        }
+    }
+}
+
+static string lab(int b, int a) { return F("L%02X_%04X", b, a); }
+
+static int g_target_cgb = 0;
+
+static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads) {
+    string o;
+    auto w = [&](const string &s) { o += s; o += '\n'; };
+    w("/* Сгенерировано n0rec-gb - не править руками. */");
+    w("#include \"gb_rt.h\"");
+    w(F("const uint32_t GEN_ROM_CRC32 = 0x%08Xu;", rom.crc));
+    w(F("const int GEN_TARGET_CGB = %d;", g_target_cgb));
+    w(F("const char *const GEN_ROM_TITLE = \"%s\";", rom.title.c_str()));
+    w(F("const int GEN_NUM_INSTR = %d;", (int)ins.size()));
+    w("");
+    w("void gb_run(void) {");
+    w("    uint32_t pc = PC;");
+    w("dispatch:;");
+    w("    switch (GB_KEY(pc)) {");
+    for (auto &kv : ins) w(F("    case 0x%02X%04Xu: goto %s;", kv.second.bank, kv.second.addr, lab(kv.second.bank, kv.second.addr).c_str()));
+    w("    default: PC = pc; gb_interp_step(); pc = PC; goto dispatch;");
+    w("    }");
+    std::set<uint32_t> after_ei;
+    for (auto it = ins.begin(); it != ins.end(); ++it) {
+        const Ins &i = it->second;
+        int b = i.bank, a = i.addr;
+        uint32_t k = it->first;
+        w("");
+        w(F("%s:; /* %02X:%04X  %s */", lab(b, a).c_str(), b, a, i.d.asm_.c_str()));
+        if (heads.count(k)) w(F("    CHK_IRQ(0x%04X);", a));
+        w(F("    TRACE(0x%04X); TICK(%d);", a, i.d.cyc));
+        if (!i.d.body.empty()) w("    " + i.d.body);
+        if (after_ei.count(k)) w("    if (ei_pend) { ei_pend = 0; IME = 1; }");
+        if (i.d.asm_ == "ei") after_ei.insert(KEY(b, a + i.d.len));
+        const Flow &fl = i.d.fl;
+        if (fl.has) {
+            int tb = fl.tgt >= 0 ? rom.ctx_bank(fl.tgt, b) : -1;
+            string jmp;
+            if (fl.tgt >= 0 && tb >= 0 && ins.count(KEY(tb, fl.tgt))) jmp = "goto " + lab(tb, fl.tgt) + ";";
+            else jmp = "pc = " + fl.expr + "; goto dispatch;";
+            if (!fl.cond.empty()) w(F("    if (%s) { TICK(%d); %s %s }", fl.cond.c_str(), fl.extra, fl.pre.c_str(), jmp.c_str()));
+            else w("    " + fl.pre + " " + jmp);
+        }
+        bool term = fl.has && fl.term;
+        if (!term) {
+            auto nx = std::next(it);
+            uint32_t want = KEY(b, a + i.d.len);
+            if (nx == ins.end() || nx->first != want) w(F("    pc = 0x%04X; goto dispatch;", a + i.d.len));
+        }
+    }
+    w("}");
+    return o;
+}
+
+
+// ---------------------------------------------------------------- humanizer: вывод по функциям
+struct Names { std::map<uint32_t, string> m; };
+
+static string sanitize(const string &n) {
+    string o;
+    for (char c : n) o += (isalnum((unsigned char)c) || c == '_') ? c : '_';
+    if (o.empty() || isdigit((unsigned char)o[0])) o = "_" + o;
+    return o;
+}
+
+// строки: "[bank:]addr имя"  (rgbds .sym тоже подходит); ';' - комментарий
+static Names default_names() { // стандартные векторы SM83
+    Names nm;
+    for (int v = 0; v < 0x40; v += 8) nm.m[KEY(0, v)] = F("rst_%02X", v);
+    nm.m[KEY(0, 0x40)] = "irq_vblank"; nm.m[KEY(0, 0x48)] = "irq_lcd_stat"; nm.m[KEY(0, 0x50)] = "irq_timer";
+    nm.m[KEY(0, 0x58)] = "irq_serial"; nm.m[KEY(0, 0x60)] = "irq_joypad"; nm.m[KEY(0, 0x100)] = "entry_point";
+    return nm;
+}
+static Names load_names(const string &path) {
+    Names nm = default_names();
+    std::ifstream f(path);
+    string ln;
+    while (std::getline(f, ln)) {
+        size_t c = ln.find(';');
+        if (c != string::npos) ln.resize(c);
+        char name[256];
+        unsigned b = 0, a = 0;
+        if (sscanf(ln.c_str(), "%x:%x %255s", &b, &a, name) == 3) nm.m[KEY((int)b, (int)a)] = sanitize(name);
+        else if (sscanf(ln.c_str(), "%x %255s", &a, name) == 2) nm.m[KEY(0, (int)a)] = sanitize(name);
+    }
+    return nm;
+}
+
+static string fn_name(const Names &nm, int b, int a) {
+    auto it = nm.m.find(KEY(b, a));
+    if (it != nm.m.end()) return it->second;
+    return b ? F("fn_%02X_%04X", b, a) : F("fn_%04X", a);
+}
+static string loc_name(const Names &nm, int b, int a) {
+    auto it = nm.m.find(KEY(b, a));
+    if (it != nm.m.end()) return it->second;
+    return b ? F("loc_%02X_%04X", b, a) : F("loc_%04X", a);
+}
+
+static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads,
+                               const std::vector<uint32_t> &entry_keys, const Names &nm, string *names_tpl) {
+    // 1) корни функций: точки входа + цели CALL/RST
+    std::set<uint32_t> roots;
+    for (uint32_t k : entry_keys) if (ins.count(k)) roots.insert(k);
+    for (auto &kv : ins) {
+        const Flow &fl = kv.second.d.fl;
+        if (fl.has && fl.kind == "call" && fl.tgt >= 0) {
+            int tb = rom.ctx_bank(fl.tgt, kv.second.bank);
+            if (tb >= 0 && ins.count(KEY(tb, fl.tgt))) roots.insert(KEY(tb, fl.tgt));
+        }
+    }
+    auto succs = [&](const Ins &i) {
+        std::vector<uint32_t> r;
+        const Flow &fl = i.d.fl;
+        bool term = fl.has && fl.term;
+        if (!term) r.push_back(KEY(i.bank, i.addr + i.d.len));
+        if (fl.has && fl.kind == "jmp" && fl.tgt >= 0) {
+            int tb = rom.ctx_bank(fl.tgt, i.bank);
+            if (tb >= 0) r.push_back(KEY(tb, fl.tgt));
+        }
+        return r;
+    };
+    // 2) разметка принадлежности: сначала корни, потом заливка по не-CALL рёбрам
+    std::map<uint32_t, uint32_t> owner;
+    for (uint32_t r : roots) owner[r] = r;
+    for (uint32_t r : roots) {
+        std::vector<uint32_t> st = {r};
+        while (!st.empty()) {
+            uint32_t n = st.back(); st.pop_back();
+            for (uint32_t s : succs(ins.at(n)))
+                if (ins.count(s) && !owner.count(s)) { owner[s] = r; st.push_back(s); }
+        }
+    }
+    // 3) входы в регионы и метки
+    std::map<uint32_t, std::set<uint32_t>> entries; // root -> входы
+    std::set<uint32_t> labeled;
+    for (uint32_t r : roots) { entries[r].insert(r); labeled.insert(r); }
+    for (auto &kv : ins) {
+        auto ow = owner.find(kv.first);
+        if (ow == owner.end()) continue;
+        const Ins &i = kv.second;
+        for (uint32_t s : succs(i)) {
+            auto so = owner.find(s);
+            if (so == owner.end()) continue;
+            if (so->second != ow->second) { entries[so->second].insert(s); labeled.insert(s); }
+        }
+        const Flow &fl = i.d.fl;
+        if (fl.has && fl.kind == "jmp" && fl.tgt >= 0) {
+            int tb = rom.ctx_bank(fl.tgt, i.bank);
+            if (tb >= 0 && ins.count(KEY(tb, fl.tgt))) labeled.insert(KEY(tb, fl.tgt));
+        }
+        if (fl.has && fl.kind == "call") { // точка возврата
+            uint32_t rs = KEY(i.bank, i.addr + i.d.len);
+            if (owner.count(rs)) { entries[owner[rs]].insert(rs); labeled.insert(rs); }
+        }
+    }
+    std::map<uint32_t, std::vector<uint32_t>> nodes; // root -> узлы по порядку
+    for (auto &kv : ins) if (owner.count(kv.first)) nodes[owner[kv.first]].push_back(kv.first);
+    // fallthrough, который не совпал с соседом по порядку, тоже нуждается в метке
+    for (auto &rv : nodes)
+        for (size_t j = 0; j < rv.second.size(); j++) {
+            const Ins &i = ins.at(rv.second[j]);
+            bool term = i.d.fl.has && i.d.fl.term;
+            uint32_t want = KEY(i.bank, i.addr + i.d.len);
+            if (!term && (j + 1 >= rv.second.size() || rv.second[j + 1] != want) && owner.count(want) && owner[want] == rv.first) labeled.insert(want);
+        }
+
+    string o;
+    auto w = [&](const string &x) { o += x; o += '\n'; };
+    w("/* Сгенерировано n0rec-gb (--style functions). Каждая функция = кусок кода ROM между CALL/RET.");
+    w(" * fn_XXXX(pc) выполняет код и возвращает адрес, с которого надо продолжить (CALL/RET/переход в другую функцию).");
+    w(" * Имена задаются файлом names.txt (--names). Данные ROM читаются через rd(), регистры - RA..RL, флаги FZ/FN/FH/FC. */");
+    w("#include \"gb_rt.h\"");
+    w(F("const uint32_t GEN_ROM_CRC32 = 0x%08Xu;", rom.crc));
+    w(F("const int GEN_TARGET_CGB = %d;", g_target_cgb));
+    w(F("const char *const GEN_ROM_TITLE = \"%s\";", rom.title.c_str()));
+    w(F("const int GEN_NUM_INSTR = %d;", (int)ins.size()));
+    w("");
+    for (uint32_t r : roots) w(F("static uint32_t %s(uint32_t pc);", fn_name(nm, ins.at(r).bank, ins.at(r).addr).c_str()));
+    w("");
+    if (names_tpl) {
+        *names_tpl = "; N0Rec names.txt: переименуй функции и метки, затем запусти n0rec-gb с --names names.txt\n"
+                     "; формат: [банк:]адрес имя   (rgbds .sym тоже подходит)\n";
+        for (uint32_t r : roots) {
+            const Ins &i = ins.at(r);
+            *names_tpl += F("%02X:%04X %s  ; %d инстр.\n", i.bank, i.addr, fn_name(nm, i.bank, i.addr).c_str(), (int)nodes[r].size());
+        }
+    }
+    for (uint32_t r : roots) {
+        const Ins &ri = ins.at(r);
+        auto &ns = nodes[r];
+        w(F("/* ---- %s  (%02X:%04X, %d инстр.) ---- */", fn_name(nm, ri.bank, ri.addr).c_str(), ri.bank, ri.addr, (int)ns.size()));
+        w(F("static uint32_t %s(uint32_t pc) {", fn_name(nm, ri.bank, ri.addr).c_str()));
+        if (entries[r].size() > 1) {
+            w("    switch (pc) {");
+            for (uint32_t e : entries[r]) w(F("    case 0x%04X: goto %s;", e & 0xFFFF, loc_name(nm, e >> 16, e & 0xFFFF).c_str()));
+            w("    default: return pc;");
+            w("    }");
+        } else if (ns.front() != r) {
+            w(F("    goto %s;", loc_name(nm, ri.bank, ri.addr).c_str()));
+        } else {
+            w("    (void)pc;");
+        }
+        bool after_ei = false;
+        for (size_t j = 0; j < ns.size(); j++) {
+            uint32_t k = ns[j];
+            const Ins &i = ins.at(k);
+            int b = i.bank, a = i.addr;
+            w("");
+            if (labeled.count(k)) w(F("%s:;", loc_name(nm, b, a).c_str()));
+            w(F("    /* %04X  %s */", a, i.d.asm_.c_str()));
+            if (heads.count(k)) w(F("    CHK_IRQ_RET(0x%04X);", a));
+            w(F("    TRACE(0x%04X); TICK(%d);", a, i.d.cyc));
+            if (!i.d.body.empty()) w("    " + i.d.body);
+            if (after_ei) w("    if (ei_pend) { ei_pend = 0; IME = 1; }");
+            after_ei = (i.d.asm_ == "ei");
+            const Flow &fl = i.d.fl;
+            if (fl.has) {
+                int tb = fl.tgt >= 0 ? rom.ctx_bank(fl.tgt, b) : -1;
+                string jmp;
+                bool is_jmp = fl.kind == "jmp";
+                if (is_jmp && fl.tgt >= 0 && tb >= 0 && owner.count(KEY(tb, fl.tgt)) && owner[KEY(tb, fl.tgt)] == r)
+                    jmp = "goto " + loc_name(nm, tb, fl.tgt) + ";";
+                else jmp = "return " + fl.expr + ";";
+                if (!fl.cond.empty()) w(F("    if (%s) { TICK(%d); %s %s }", fl.cond.c_str(), fl.extra, fl.pre.c_str(), jmp.c_str()));
+                else w("    " + fl.pre + " " + jmp);
+            }
+            bool term = fl.has && fl.term;
+            if (!term) {
+                uint32_t want = KEY(b, a + i.d.len);
+                if (j + 1 >= ns.size() || ns[j + 1] != want) {
+                    if (owner.count(want) && owner[want] == r) w(F("    goto %s;", loc_name(nm, want >> 16, want & 0xFFFF).c_str()));
+                    else w(F("    return 0x%04X;", (a + i.d.len) & 0xFFFF));
+                }
+            }
+        }
+        w("}");
+        w("");
+    }
+    w("/* Диспетчер: по (банк, адрес) находит функцию; неизвестный код выполняет интерпретатор. */");
+    w("void gb_run(void) {");
+    w("    uint32_t pc = PC;");
+    w("    for (;;) {");
+    w("        switch (GB_KEY(pc)) {");
+    for (uint32_t r : roots)
+        for (uint32_t e : entries[r])
+            w(F("        case 0x%02X%04Xu: pc = %s(pc); break;", e >> 16, e & 0xFFFF, fn_name(nm, ins.at(r).bank, ins.at(r).addr).c_str()));
+    w("        default: PC = pc; gb_interp_step(); pc = PC; break;");
+    w("        }");
+    w("    }");
+    w("}");
+    return o;
+}
+
+static string emit_interp() {
+    string o;
+    auto w = [&](const string &s) { o += s; o += '\n'; };
+    w("/* Сгенерировано n0rec-gb - интерпретатор SM83 из той же таблицы опкодов. */");
+    w("#include \"gb_rt.h\"");
+    w("");
+    w("void gb_interp_step(void) {");
+    w("    if (IME && (IFR & IER & 0x1F)) { gb_service_irq(); return; }");
+    w("    uint16_t pc0 = PC; uint8_t pend = ei_pend; uint8_t op = rd(pc0);");
+    w("    gb_note_interp(pc0); TRACE(pc0);");
+    w("    uint8_t n8 = 0; uint16_t n16 = 0; (void)n8; (void)n16;");
+    w("    switch (op) {");
+    X dyn(0, 0, 0, false);
+    for (int op = 0; op < 256; op++) {
+        if (op == 0xCB) continue;
+        Dec d = decode(op, dyn);
+        if (!d.valid) { w(F("    case 0x%02X: gb_invalid(0x%02X, pc0); break;", op, op)); continue; }
+        w(F("    case 0x%02X: { /* %s */", op, d.asm_.c_str()));
+        if (d.len >= 2) w("        n8 = rd(pc0 + 1);");
+        if (d.len == 3) w("        n16 = n8 | (rd(pc0 + 2) << 8);");
+        w(F("        PC = pc0 + %d; TICK(%d);", d.len, d.cyc));
+        if (!d.body.empty()) w("        " + d.body);
+        if (d.fl.has) {
+            string jt = "PC = " + d.fl.expr + ";";
+            if (!d.fl.cond.empty()) w(F("        if (%s) { TICK(%d); %s %s }", d.fl.cond.c_str(), d.fl.extra, d.fl.pre.c_str(), jt.c_str()));
+            else w("        " + d.fl.pre + " " + jt);
+        }
+        w("        break; }");
+    }
+    w("    case 0xCB: {");
+    w("        uint8_t cb = rd(pc0 + 1); PC = pc0 + 2;");
+    w("        switch (cb) {");
+    for (int cb = 0; cb < 256; cb++) {
+        Dec d = decode(0xCB, dyn, cb);
+        w(F("        case 0x%02X: TICK(%d); %s break;", cb, d.cyc, d.body.c_str()));
+    }
+    w("        }");
+    w("        break; }");
+    w("    }");
+    w("    if (pend) { IME = 1; ei_pend = 0; }");
+    w("}");
+    return o;
+}
+
+static string emit_disasm(const Rom &rom, const std::map<uint32_t, Ins> &ins) {
+    string o = F("; N0Rec GB disasm: %s  crc32=%08X  banks=%d\n", rom.title.c_str(), rom.crc, rom.nbanks);
+    bool have = false;
+    uint32_t prev = 0;
+    for (auto &kv : ins) {
+        const Ins &i = kv.second;
+        if (have && prev != kv.first) o += "\n";
+        string hex;
+        for (size_t k = 0; k < i.raw.size(); k++) hex += F(k ? " %02x" : "%02x", i.raw[k]);
+        o += F("%02X:%04X  %-9s %s\n", i.bank, i.addr, hex.c_str(), i.d.asm_.c_str());
+        prev = KEY(i.bank, i.addr + i.d.len);
+        have = true;
+    }
+    return o;
+}
+
+static string emit_rom_data(const Rom &rom) {
+    string o = "/* ROM пользователя, встроен флагом --embed-rom. Не коммитить! */\n#include <stddef.h>\n#include <stdint.h>\n";
+    o += F("const size_t GEN_ROM_SIZE = %zu;\nconst uint8_t GEN_ROM_DATA[] = {", rom.data.size());
+    for (size_t i = 0; i < rom.data.size(); i++) o += F("%s%u,", i % 32 ? "" : "\n", rom.data[i]);
+    o += "\n};\n";
+    return o;
+}
+
+static string emit_cmake(bool embed) {
+    string o =
+        "cmake_minimum_required(VERSION 3.16)\n"
+        "project(game C CXX)\n"
+        "set(CMAKE_C_STANDARD 11)\n"
+        "set(CMAKE_CXX_STANDARD 17)\n"
+        "if(NOT CMAKE_BUILD_TYPE)\n  set(CMAKE_BUILD_TYPE Release)\nendif()\n"
+        "# Фронтенд: sdl3 (по умолчанию) | qt6 | headless (без окна, для тестов)\n"
+        "set(N0REC_FRONTEND \"sdl3\" CACHE STRING \"sdl3 | qt6 | headless\")\n"
+        "set(SRC game_gen.c gb_interp.c runtime/gb_rt.c runtime/apu.c runtime/config.c";
+    if (embed) o += " rom_data.c";
+    o += ")\n"
+         "if(N0REC_FRONTEND STREQUAL \"qt6\")\n"
+         "  find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia)\n"
+         "  add_executable(game ${SRC} runtime/main_qt.cpp)\n"
+         "  target_link_libraries(game PRIVATE Qt6::Widgets Qt6::Multimedia)\n"
+         "  if(WIN32)\n    set_target_properties(game PROPERTIES WIN32_EXECUTABLE ON)\n  endif()\n"
+         "else()\n"
+         "  add_executable(game ${SRC} runtime/main.c)\n"
+         "  if(N0REC_FRONTEND STREQUAL \"headless\")\n    target_compile_definitions(game PRIVATE N0REC_HEADLESS)\n"
+         "  else()\n    find_package(SDL3 REQUIRED CONFIG)\n    target_link_libraries(game PRIVATE SDL3::SDL3)\n  endif()\n"
+         "endif()\n"
+         "target_include_directories(game PRIVATE runtime)\n"
+         "if(NOT MSVC AND NOT WIN32)\n  target_link_libraries(game PRIVATE m)\nendif()\n"
+         "if(NOT MSVC)\n  target_compile_options(game PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wno-unused-label>)\nendif()\n";
+    if (embed) o += "target_compile_definitions(game PRIVATE N0REC_EMBED_ROM)\n";
+    return o;
+}
+
+static void write_file(const fs::path &p, const string &s) {
+    std::ofstream f(p, std::ios::binary);
+    f << s;
+}
+
+static fs::path find_runtime(const char *argv0, const string &user) {
+    std::vector<fs::path> c;
+    if (!user.empty()) c.push_back(user);
+    fs::path exe = fs::absolute(argv0).parent_path();
+    c.push_back(exe / "runtime" / "gb");
+    c.push_back(exe / ".." / "runtime" / "gb");
+    c.push_back(exe / ".." / ".." / "runtime" / "gb");
+    c.push_back(N0REC_RUNTIME_DIR);
+    for (auto &p : c)
+        if (!p.empty() && fs::exists(p / "gb_rt.c")) return p;
+    return {};
+}
+
+int main(int argc, char **argv) {
+    string rompath, out, seeds, disasm, rtdir, style = "functions", namesf, target;
+    bool no_recomp = false, embed = false;
+    for (int i = 1; i < argc; i++) {
+        string a = argv[i];
+        auto next = [&]() -> string { return i + 1 < argc ? argv[++i] : ""; };
+        if (a == "-o" || a == "--out") out = next();
+        else if (a == "--seeds") seeds = next();
+        else if (a == "--disasm") disasm = next();
+        else if (a == "--runtime") rtdir = next();
+        else if (a == "--style") style = next();
+        else if (a == "--names") namesf = next();
+        else if (a == "--target") target = next();
+        else if (a == "--no-recomp") no_recomp = true;
+        else if (a == "--embed-rom") embed = true;
+        else if (a[0] != '-') rompath = a;
+        else { fprintf(stderr, "неизвестный флаг %s\n", a.c_str()); return 1; }
+    }
+    if (rompath.empty() || out.empty()) {
+        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--names names.txt] [--seeds f] [--disasm f] [--embed-rom] [--no-recomp] [--runtime dir]\n");
+        return 1;
+    }
+    std::ifstream f(rompath, std::ios::binary);
+    if (!f) { fprintf(stderr, "не могу открыть %s\n", rompath.c_str()); return 1; }
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (data.size() < 0x150) { fprintf(stderr, "ROM слишком маленький\n"); return 1; }
+    Rom rom(data);
+    if (target != "gb" && target != "gbc") {
+        fprintf(stderr, "нужно указать цель: --target gb (DMG) или --target gbc (Game Boy Color).\n");
+        fprintf(stderr, "ROM говорит: байт 0x143 = 0x%02X (%s)\n", data[0x143],
+                data[0x143] == 0xC0 ? "только GBC" : data[0x143] == 0x80 ? "GBC с поддержкой GB" : "обычный GB");
+        return 1;
+    }
+    g_target_cgb = target == "gbc";
+
+    std::vector<std::pair<int, int>> sd;
+    if (!seeds.empty()) {
+        std::ifstream sf(seeds);
+        string ln;
+        while (std::getline(sf, ln)) {
+            if (ln.empty() || ln[0] == '#') continue;
+            int b, a;
+            if (sscanf(ln.c_str(), "%x:%x", &b, &a) == 2) sd.push_back({b, a});
+        }
+    }
+    std::map<uint32_t, Ins> ins;
+    std::set<uint32_t> heads;
+    if (!no_recomp) discover(rom, sd, ins, heads);
+
+    fs::path rt = find_runtime(argv[0], rtdir);
+    if (rt.empty()) { fprintf(stderr, "не найден runtime/gb (укажи --runtime)\n"); return 1; }
+    fs::create_directories(fs::path(out) / "runtime");
+    for (const char *n : {"gb_rt.h", "gb_rt.c", "apu.c", "config.h", "config.c", "main.c", "main_qt.cpp"})
+        fs::copy_file(rt / n, fs::path(out) / "runtime" / n, fs::copy_options::overwrite_existing);
+    if (style == "flat") {
+        write_file(fs::path(out) / "game_gen.c", emit_c(rom, ins, heads));
+    } else {
+        Names nm = default_names();
+        fs::path np = namesf.empty() ? fs::path(out) / "names.txt" : fs::path(namesf);
+        if (fs::exists(np)) nm = load_names(np.string());
+        std::vector<uint32_t> ek = {KEY(0, 0x100), KEY(0, 0x40), KEY(0, 0x48), KEY(0, 0x50), KEY(0, 0x58), KEY(0, 0x60)};
+        for (int v = 0; v < 0x40; v += 8) ek.push_back(KEY(0, v));
+        for (auto &sdd : sd) ek.push_back(KEY(sdd.first, sdd.second));
+        string tpl;
+        write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl));
+        if (!fs::exists(np) && !tpl.empty()) write_file(np, tpl);
+    }
+    write_file(fs::path(out) / "gb_interp.c", emit_interp());
+    write_file(fs::path(out) / "CMakeLists.txt", emit_cmake(embed));
+    if (embed) write_file(fs::path(out) / "rom_data.c", emit_rom_data(rom));
+    if (!disasm.empty()) write_file(disasm, emit_disasm(rom, ins));
+    printf("'%s': cart=0x%02X банков=%d инструкций=%d crc32=%08X\n", rom.title.c_str(), rom.cart, rom.nbanks, (int)ins.size(), rom.crc);
+    printf("проект: %s\n  cmake -S %s -B %s/build && cmake --build %s/build\n", out.c_str(), out.c_str(), out.c_str(), out.c_str());
+    return 0;
+}
