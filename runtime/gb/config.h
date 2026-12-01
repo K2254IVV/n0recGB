@@ -15,7 +15,7 @@ typedef struct {
     int effect;          /* [Video] Effect */
     int fullscreen, borderless;
     char aspect[16];     /* [Video] Aspect: integer | fit | stretch | W:H (for example, 16:9). */
-    int sprite_limit;    /* [Video] SpriteLimit: 0 = без лимита (на железе 10 на строку) */
+    int sprite_limit;    /* [Video] SpriteLimit: 0 disables the limit (original hardware allows 10 sprites per scanline). */
     int speed;           /* [Emulation] Speed percentage (100 is normal speed). */
     int ff_speed;        /* [Emulation] FastForwardSpeed percentage (0 is unlimited). */
     int frameskip_auto;  /* [Emulation] FrameSkip=auto skips drawing when the renderer falls behind. */
