@@ -16,6 +16,8 @@ struct Nes {
     uint16_t pc;
     uint64_t cycles, frames;
     uint32_t fb[NES_WIDTH * NES_HEIGHT];
+    NesTraceCallback trace_callback;
+    void *trace_user_data;
     int mapper;
     int vertical_mirroring;
 };
@@ -323,11 +325,19 @@ int nes_load_ines(Nes *n,const char *path,char *err,size_t cap) {
     return nes_reset(n);
 }
 void nes_set_controller(Nes *n,uint8_t buttons){if(n)n->controller=buttons;}
+void nes_set_trace_callback(Nes *n,NesTraceCallback callback,void *user_data){
+    if(n){n->trace_callback=callback;n->trace_user_data=user_data;}
+}
 int nes_reset(Nes *n) { if(!n||!n->prg) return 0; n->a=n->x=n->y=0; n->sp=0xfd; n->p=I|U; n->cycles=0; n->frames=0; n->pc=(uint16_t)(rd(n,0xfffc)|(rd(n,0xfffd)<<8)); return 1; }
 int nes_run_frame(Nes *n) {
     if(!n||!n->prg) return 0;
     uint64_t target=n->cycles+29780;
-    while(n->cycles<target){ int c=step(n); if(c<0) return 0; n->cycles+=(unsigned)c; }
+    while(n->cycles<target){
+        if (n->trace_callback) n->trace_callback(n->pc, n->cycles, n->trace_user_data);
+        int c=step(n);
+        if(c<0) return 0;
+        n->cycles+=(unsigned)c;
+    }
     render(n); n->status|=0x80; ++n->frames; return 1;
 }
 const uint32_t *nes_framebuffer(const Nes *n){return n?n->fb:NULL;}
