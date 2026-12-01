@@ -894,7 +894,7 @@ static string emit_c_humanized(const Rom &rom, const N0RecProgram &ir,
         const Ins &last = *instructions.back();
         const Flow &last_flow = last.d.fl;
         const bool self_loop = last_flow.has && last_flow.kind == "jmp" &&
-            last_flow.tgt == block.address && !last_flow.cond.empty();
+            last_flow.tgt == block.address;
         const uint32_t next_address = (uint32_t)(last.addr + last.d.len) & 0xFFFFu;
 
         w(F("        case 0x%08Xu: { /* block %u, %02X:%04X */",
@@ -921,12 +921,18 @@ static string emit_c_humanized(const Rom &rom, const N0RecProgram &ir,
                 emit_instruction_body(*instructions[i]);
             w(F("                TRACE(0x%04X); TICK(%d);",
                 last.addr, last.d.cyc));
-            w(F("                if (%s) {", last_flow.cond.c_str()));
-            w(F("                    TICK(%d);", last_flow.extra));
-            if (!last_flow.pre.empty()) w("                    " + last_flow.pre);
-            w("                    continue;");
-            w("                }");
-            w("                break;");
+            if (!last_flow.cond.empty()) {
+                w(F("                if (%s) {", last_flow.cond.c_str()));
+                w(F("                    TICK(%d);", last_flow.extra));
+                if (!last_flow.pre.empty()) w("                    " + last_flow.pre);
+                w("                    continue;");
+                w("                }");
+                w("                break;");
+            } else {
+                if (last_flow.extra) w(F("                TICK(%d);", last_flow.extra));
+                if (!last_flow.pre.empty()) w("                " + last_flow.pre);
+                w("                continue;");
+            }
             w("            }");
             w(F("            pc = 0x%04X; continue;", (unsigned)next_address));
         } else {
