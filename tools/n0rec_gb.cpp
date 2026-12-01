@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -758,6 +759,123 @@ static fs::path find_runtime(const char *argv0, const string &user) {
     for (auto &p : c)
         if (!p.empty() && fs::exists(p / "gb_rt.c")) return p;
     return {};
+}
+
+static string shell_quote(const string &value) {
+#ifdef _WIN32
+    string out = "\"";
+    for (char c : value) {
+        if (c == '"') out += "\\\"";
+        else out += c;
+    }
+    out += '"';
+    return out;
+#else
+    string out = "'";
+    for (char c : value) {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    out += "'";
+    return out;
+#endif
+}
+
+static string with_environment(const string &name, const string &value, const string &command) {
+#ifdef _WIN32
+    return "set \"" + name + "=" + value + "\" && " + command;
+#else
+    return name + "=" + shell_quote(value) + " " + command;
+#endif
+}
+
+static bool run_command(const string &command) {
+    return std::system(command.c_str()) == 0;
+}
+
+static bool collect_gb_autotrace(const char *self_path, const string &rom_path,
+                                 const string &target, int frames,
+                                 std::vector<std::pair<int, int>> &out_seeds) {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path work = fs::temp_directory_path() / ("n0rec-autotrace-" + std::to_string(stamp));
+    const fs::path project = work / "project";
+    const fs::path build = project / "build";
+    const fs::path trace_rom = work / "input.gb";
+    try {
+        fs::create_directories(work);
+        fs::copy_file(fs::absolute(rom_path), trace_rom, fs::copy_options::overwrite_existing);
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "n0rec-build: cannot prepare auto-trace workspace: %s\n", e.what());
+        std::error_code ec;
+        fs::remove_all(work, ec);
+        return false;
+    }
+
+    const string self = fs::absolute(self_path).string();
+    const string q_project = shell_quote(project.string());
+    const string q_build = shell_quote(build.string());
+    const string q_rom = shell_quote(trace_rom.string());
+    const string bootstrap = shell_quote(self) + " --target " + target + " -o " + q_project +
+                             " --no-recomp " + q_rom;
+    if (!run_command(bootstrap)) {
+        std::fprintf(stderr, "n0rec-build: failed to generate the interpreter-only project for auto-tracing\n");
+        std::error_code ec;
+        fs::remove_all(work, ec);
+        return false;
+    }
+
+    const string configure = "cmake -S " + q_project + " -B " + q_build +
+                             " -DN0REC_FRONTEND=headless -DN0REC_BUILD_LAUNCHER=OFF";
+    const string compile = "cmake --build " + q_build + " --parallel 2";
+    if (!run_command(configure) || !run_command(compile)) {
+        std::fprintf(stderr, "n0rec-build: failed to build the headless interpreter for auto-tracing\n");
+        std::error_code ec;
+        fs::remove_all(work, ec);
+        return false;
+    }
+
+#ifdef _WIN32
+    const fs::path game = build / "game.exe";
+#else
+    const fs::path game = build / "game";
+#endif
+    const string q_game = shell_quote(game.string());
+    const std::vector<string> input_runs = {
+        "", "1:A", "1:B", "1:S", "1:s", "1:UDLR", "5:A", "10:B", "20:UDLR", "1:AB"
+    };
+    std::set<std::pair<int, int>> discovered;
+    int successful_runs = 0;
+    for (size_t i = 0; i < input_runs.size(); ++i) {
+        const fs::path trace_file = work / ("trace-" + std::to_string(i) + ".txt");
+        string command = q_game + " " + q_rom + " --frames " + std::to_string(frames);
+        if (!input_runs[i].empty()) command += " --press " + shell_quote(input_runs[i]);
+        command = with_environment("N0REC_SEEDS", trace_file.string(), command);
+        if (!run_command(command)) continue;
+
+        std::ifstream input(trace_file);
+        string line;
+        bool found_in_run = false;
+        while (std::getline(input, line)) {
+            int bank = 0, address = 0;
+            if (std::sscanf(line.c_str(), "%x:%x", &bank, &address) == 2) {
+                discovered.insert({bank, address});
+                found_in_run = true;
+            }
+        }
+        if (found_in_run) ++successful_runs;
+    }
+
+    std::error_code ec;
+    fs::remove_all(work, ec);
+    if (discovered.empty()) {
+        std::fprintf(stderr, "n0rec-build: auto-tracing produced no interpreter PCs; keeping the static seed set\n");
+        return true;
+    }
+    out_seeds.assign(discovered.begin(), discovered.end());
+    std::printf("Auto-trace: %zu new bank/address seeds from %d/%zu input runs (%d frames per run).\n",
+                out_seeds.size(), successful_runs, input_runs.size(), frames);
+    return true;
 }
 
 int main(int argc, char **argv) {
