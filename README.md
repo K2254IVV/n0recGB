@@ -121,10 +121,11 @@ build/n0rec-romtool ips-apply original.gb change.ips -o patched.gb
 
 When Qt6 Widgets is installed, CMake also builds `n0rec-romtool-gui`. The GUI
 provides ROM header inspection/editing, printable-string scanning, a paged hex
-editor, and raw GB/GBC or NES 2bpp tile-pattern preview with PNG export. The
-Tiles tab is a static ROM-data viewer, not a live emulator VRAM debugger;
-game-specific compressed graphics and palette/resource decoding remain future
-work.
+editor, and GB/GBC/CGB or NES 2bpp tile-pattern preview from ROM data or external
+`.bin`/`.vram` dumps, with selectable preview palettes and PNG export. CGB bank
+dumps can be opened separately. The Tiles tab is not connected to live emulator
+VRAM and does not decompress game-specific assets; resource decoding remains
+future work.
 
 ## ROM handling
 
