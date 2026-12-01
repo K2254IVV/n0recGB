@@ -19,6 +19,7 @@ else()
 endif()
 
 add_executable(n0rec-gb tools/n0rec_gb.cpp)
+target_link_libraries(n0rec-gb PRIVATE n0rec-ir)
 target_compile_definitions(n0rec-gb PRIVATE
   N0REC_RUNTIME_DIR="\${CMAKE_CURRENT_SOURCE_DIR}/runtime/gb"
 )

@@ -18,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "n0rec/ir.h"
 
 namespace fs = std::filesystem;
 using std::string;
@@ -286,6 +287,216 @@ static void discover(const Rom &rom, const std::vector<std::pair<int, int>> &see
             addr = nxt;
         }
     }
+}
+
+
+// ---------------------------------------------------------------- shared IR
+static N0RecEdgeKind ir_edge_kind(const Flow &flow) {
+    if (flow.kind == "call") return N0REC_EDGE_CALL;
+    if (flow.kind == "jmp") return N0REC_EDGE_BRANCH;
+    return N0REC_EDGE_INDIRECT;
+}
+
+static bool build_ir(const Rom &rom,
+                     const std::map<uint32_t, Ins> &ins,
+                     const std::set<uint32_t> &heads,
+                     const std::vector<uint32_t> &entry_keys,
+                     N0RecProgram *program,
+                     string &error) {
+    std::set<uint32_t> leaders = heads;
+    std::map<uint32_t, uint32_t> instruction_indices;
+    std::map<uint32_t, uint32_t> block_indices;
+    std::vector<uint32_t> block_last_keys;
+
+    n0rec_ir_init(program, g_target_cgb ? N0REC_ARCH_GBC : N0REC_ARCH_GB);
+
+    for (const auto &item : ins) {
+        const Ins &source = item.second;
+        N0RecInstruction instruction{};
+        instruction.address = (uint32_t)source.addr;
+        instruction.bank = (uint32_t)source.bank;
+        instruction.opcode = source.raw.empty() ? 0 : source.raw[0];
+        instruction.size = (uint8_t)source.d.len;
+        instruction.cycles_min = (uint8_t)source.d.cyc;
+        instruction.cycles_max = (uint8_t)source.d.cyc;
+        instruction.flags = N0REC_INSN_VALID;
+        if (source.d.fl.has && source.d.fl.term)
+            instruction.flags |= N0REC_INSN_TERMINATOR;
+        if (source.d.fl.has && !source.d.fl.cond.empty())
+            instruction.flags |= N0REC_INSN_CONDITIONAL;
+        size_t mnemonic_length = source.d.asm_.find(' ');
+        string mnemonic = source.d.asm_.substr(0, mnemonic_length);
+        std::snprintf(instruction.mnemonic, sizeof(instruction.mnemonic), "%s",
+                      mnemonic.c_str());
+        uint32_t index = 0;
+        if (!n0rec_ir_add_instruction(program, &instruction, &index)) {
+            error = "unable to append decoded instruction to shared IR";
+            n0rec_ir_free(program);
+            return false;
+        }
+        instruction_indices[item.first] = index;
+
+        const Flow &flow = source.d.fl;
+        if (flow.has && flow.tgt >= 0) {
+            int target_bank = rom.ctx_bank(flow.tgt, source.bank);
+            if (target_bank >= 0 && ins.count(KEY(target_bank, flow.tgt)))
+                leaders.insert(KEY(target_bank, flow.tgt));
+        }
+        if (flow.has && (!flow.cond.empty() || flow.kind == "call") &&
+            ins.count(KEY(source.bank, source.addr + source.d.len)))
+            leaders.insert(KEY(source.bank, source.addr + source.d.len));
+        if (source.d.halt &&
+            ins.count(KEY(source.bank, source.addr + source.d.len)))
+            leaders.insert(KEY(source.bank, source.addr + source.d.len));
+    }
+
+    bool have_previous = false;
+    uint32_t previous_key = 0;
+    for (const auto &item : ins) {
+        const uint32_t key = item.first;
+        const Ins &source = item.second;
+        bool split = !have_previous;
+        if (have_previous) {
+            const Ins &previous = ins.at(previous_key);
+            split = source.bank != previous.bank ||
+                    source.addr != previous.addr + previous.d.len ||
+                    leaders.count(key) != 0 ||
+                    previous.d.halt ||
+                    (previous.d.fl.has &&
+                     (previous.d.fl.term || previous.d.fl.kind == "call" ||
+                      !previous.d.fl.cond.empty()));
+        }
+        if (split) {
+            N0RecBlock block{};
+            block.address = (uint32_t)source.addr;
+            block.bank = (uint32_t)source.bank;
+            block.first_instruction = instruction_indices.at(key);
+            if (heads.count(key)) block.flags |= N0REC_BLOCK_ENTRY;
+            uint32_t block_index = 0;
+            if (!n0rec_ir_add_block(program, &block, &block_index)) {
+                error = "unable to append basic block to shared IR";
+                n0rec_ir_free(program);
+                return false;
+            }
+            block_indices[key] = block_index;
+            block_last_keys.push_back(key);
+        } else {
+            block_last_keys.back() = key;
+        }
+        ++program->blocks[block_indices.at(split ? key : previous_key)].instruction_count;
+        if (!split) block_indices[key] = block_indices.at(previous_key);
+        previous_key = key;
+        have_previous = true;
+    }
+
+    for (size_t i = 0; i < block_last_keys.size(); ++i) {
+        const uint32_t last_key = block_last_keys[i];
+        const Ins &last = ins.at(last_key);
+        const uint32_t from = (uint32_t)i;
+        const Flow &flow = last.d.fl;
+
+        auto add_target_edge = [&](uint32_t target_key, N0RecEdgeKind kind) {
+            auto target = block_indices.find(target_key);
+            if (target == block_indices.end()) return true;
+            N0RecEdge edge{};
+            edge.from_block = from;
+            edge.to_block = target->second;
+            edge.kind = kind;
+            return n0rec_ir_add_edge(program, &edge);
+        };
+
+        if (flow.has) {
+            if (flow.tgt >= 0) {
+                int target_bank = rom.ctx_bank(flow.tgt, last.bank);
+                if (target_bank >= 0 &&
+                    !add_target_edge(KEY(target_bank, flow.tgt), ir_edge_kind(flow))) {
+                    error = "unable to append control-flow edge to shared IR";
+                    n0rec_ir_free(program);
+                    return false;
+                }
+            }
+            if (!flow.term || !flow.cond.empty() || flow.kind == "call") {
+                uint32_t next_key = KEY(last.bank, last.addr + last.d.len);
+                if (!add_target_edge(next_key, N0REC_EDGE_FALLTHROUGH)) {
+                    error = "unable to append fallthrough edge to shared IR";
+                    n0rec_ir_free(program);
+                    return false;
+                }
+            }
+        } else if (!last.d.halt) {
+            uint32_t next_key = KEY(last.bank, last.addr + last.d.len);
+            if (!add_target_edge(next_key, N0REC_EDGE_FALLTHROUGH)) {
+                error = "unable to append sequential edge to shared IR";
+                n0rec_ir_free(program);
+                return false;
+            }
+        }
+    }
+
+    for (uint32_t entry : entry_keys) {
+        auto block = block_indices.find(entry);
+        if (block == block_indices.end()) continue;
+        N0RecFunction function{};
+        function.entry_block = block->second;
+        std::snprintf(function.name, sizeof(function.name), "entry_%02X_%04X",
+                      entry >> 16, entry & 0xFFFF);
+        if (!n0rec_ir_add_function(program, &function)) {
+            error = "unable to append function entry to shared IR";
+            n0rec_ir_free(program);
+            return false;
+        }
+    }
+
+    char validation_error[192];
+    if (!n0rec_ir_validate(program, validation_error, sizeof(validation_error))) {
+        error = validation_error;
+        n0rec_ir_free(program);
+        return false;
+    }
+    return true;
+}
+
+static string emit_ir_json(const N0RecProgram &program) {
+    string output;
+    auto w = [&](const string &line) { output += line; output += '\n'; };
+    const char *arch = program.arch == N0REC_ARCH_NES ? "nes" :
+                       program.arch == N0REC_ARCH_GBC ? "gbc" : "gb";
+    w("{");
+    w(F("  \"architecture\": \"%s\",", arch));
+    w("  \"instructions\": [");
+    for (size_t i = 0; i < program.instruction_count; ++i) {
+        const N0RecInstruction &v = program.instructions[i];
+        w(F("    {\"bank\": %u, \"address\": %u, \"opcode\": %u, \"size\": %u, \"cycles\": [%u, %u], \"mnemonic\": \"%s\", \"flags\": %u}%s",
+            v.bank, v.address, v.opcode, v.size, v.cycles_min, v.cycles_max,
+            v.mnemonic, v.flags, i + 1 == program.instruction_count ? "" : ","));
+    }
+    w("  ],");
+    w("  \"blocks\": [");
+    for (size_t i = 0; i < program.block_count; ++i) {
+        const N0RecBlock &v = program.blocks[i];
+        w(F("    {\"id\": %zu, \"bank\": %u, \"address\": %u, \"first_instruction\": %u, \"instruction_count\": %u, \"flags\": %u}%s",
+            i, v.bank, v.address, v.first_instruction, v.instruction_count,
+            v.flags, i + 1 == program.block_count ? "" : ","));
+    }
+    w("  ],");
+    w("  \"edges\": [");
+    for (size_t i = 0; i < program.edge_count; ++i) {
+        const N0RecEdge &v = program.edges[i];
+        w(F("    {\"from\": %u, \"to\": %u, \"kind\": %u, \"condition\": %u}%s",
+            v.from_block, v.to_block, (unsigned)v.kind, v.condition,
+            i + 1 == program.edge_count ? "" : ","));
+    }
+    w("  ],");
+    w("  \"functions\": [");
+    for (size_t i = 0; i < program.function_count; ++i) {
+        const N0RecFunction &v = program.functions[i];
+        w(F("    {\"name\": \"%s\", \"entry_block\": %u}%s",
+            v.name, v.entry_block,
+            i + 1 == program.function_count ? "" : ","));
+    }
+    w("  ]");
+    w("}");
+    return output;
 }
 
 static string lab(int b, int a) { return F("L%02X_%04X", b, a); }
@@ -657,7 +868,7 @@ static fs::path find_runtime(const char *argv0, const string &user) {
 }
 
 int main(int argc, char **argv) {
-    string rompath, out, seeds, disasm, rtdir, style = "functions", namesf, target;
+    string rompath, out, seeds, disasm, rtdir, style = "functions", namesf, target, dump_cfg;
     bool no_recomp = false, embed = false;
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
@@ -669,13 +880,14 @@ int main(int argc, char **argv) {
         else if (a == "--style") style = next();
         else if (a == "--names") namesf = next();
         else if (a == "--target") target = next();
+        else if (a == "--dump-cfg") dump_cfg = next();
         else if (a == "--no-recomp") no_recomp = true;
         else if (a == "--embed-rom") embed = true;
         else if (a[0] != '-') rompath = a;
         else { fprintf(stderr, "неизвестный флаг %s\n", a.c_str()); return 1; }
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--names names.txt] [--seeds f] [--disasm f] [--embed-rom] [--no-recomp] [--runtime dir]\n");
+        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--names names.txt] [--seeds f] [--disasm f] [--dump-cfg cfg.json] [--embed-rom] [--no-recomp] [--runtime dir]\n");
         return 1;
     }
     std::ifstream f(rompath, std::ios::binary);
@@ -710,19 +922,30 @@ int main(int argc, char **argv) {
     fs::create_directories(fs::path(out) / "runtime");
     for (const char *n : {"gb_rt.h", "gb_rt.c", "apu.c", "config.h", "config.c", "main.c", "main_qt.cpp"})
         fs::copy_file(rt / n, fs::path(out) / "runtime" / n, fs::copy_options::overwrite_existing);
+    std::vector<uint32_t> ek = {KEY(0, 0x100), KEY(0, 0x40), KEY(0, 0x48), KEY(0, 0x50), KEY(0, 0x58), KEY(0, 0x60)};
+    for (int v = 0; v < 0x40; v += 8) ek.push_back(KEY(0, v));
+    for (auto &sdd : sd) ek.push_back(KEY(sdd.first, sdd.second));
+
+    N0RecProgram shared_ir;
+    string ir_error;
+    if (!build_ir(rom, ins, heads, ek, &shared_ir, ir_error)) {
+        fprintf(stderr, "IR construction failed: %s\n", ir_error.c_str());
+        return 1;
+    }
+    if (!dump_cfg.empty())
+        write_file(dump_cfg, emit_ir_json(shared_ir));
+
     if (style == "flat") {
         write_file(fs::path(out) / "game_gen.c", emit_c(rom, ins, heads));
     } else {
         Names nm = default_names();
         fs::path np = namesf.empty() ? fs::path(out) / "names.txt" : fs::path(namesf);
         if (fs::exists(np)) nm = load_names(np.string());
-        std::vector<uint32_t> ek = {KEY(0, 0x100), KEY(0, 0x40), KEY(0, 0x48), KEY(0, 0x50), KEY(0, 0x58), KEY(0, 0x60)};
-        for (int v = 0; v < 0x40; v += 8) ek.push_back(KEY(0, v));
-        for (auto &sdd : sd) ek.push_back(KEY(sdd.first, sdd.second));
         string tpl;
         write_file(fs::path(out) / "game_gen.c", emit_c_functions(rom, ins, heads, ek, nm, &tpl));
         if (!fs::exists(np) && !tpl.empty()) write_file(np, tpl);
     }
+    n0rec_ir_free(&shared_ir);
     write_file(fs::path(out) / "gb_interp.c", emit_interp());
     write_file(fs::path(out) / "CMakeLists.txt", emit_cmake(embed));
     if (embed) write_file(fs::path(out) / "rom_data.c", emit_rom_data(rom));
