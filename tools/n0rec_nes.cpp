@@ -301,7 +301,7 @@ int main(int argc, char **argv) {
         std::vector<uint16_t> pcs;
     };
     std::set<uint16_t> leaders;
-    for (uint16_t root : roots) if (instructions.count(root)) leaders.insert(root);
+    for (uint16_t root : routine_roots) if (instructions.count(root)) leaders.insert(root);
     for (const auto &entry : instructions) {
         const Ins &instruction = entry.second;
         if (instruction.has_target && instructions.count(instruction.target)) leaders.insert(instruction.target);
