@@ -1058,9 +1058,9 @@ static bool run_autotrace(const Rom &rom, const fs::path &runtime,
             const fs::path edge_file = temp / F("edges-%zu.txt", run);
             string command;
 #ifdef _WIN32
-            command = "set \\"N0REC_SEEDS=" + seed_file.string() +
-                "\\" && set \\"N0REC_TRACE_EDGES=" + edge_file.string() +
-                "\\" && " + shell_quote(binary.string());
+            command = "set \"N0REC_SEEDS=" + seed_file.string() +
+                "\" && set \"N0REC_TRACE_EDGES=" + edge_file.string() +
+                "\" && " + shell_quote(binary.string());
 #else
             command = "N0REC_SEEDS=" + shell_quote(seed_file.string()) +
                 " N0REC_TRACE_EDGES=" + shell_quote(edge_file.string()) +
