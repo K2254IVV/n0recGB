@@ -67,6 +67,7 @@ private:
     QString filePath;
     bool modified = false;
     bool refreshingHex = false;
+    bool rawBinary = false;
     QTabWidget *tabs = nullptr;
     QPlainTextEdit *inspector = nullptr;
     QTableWidget *stringsTable = nullptr;
@@ -77,6 +78,7 @@ private:
     QLabel *tilePreview = nullptr;
     QImage tileImage;
     QComboBox *tileMode = nullptr;
+    QComboBox *tilePalette = nullptr;
     QSpinBox *tileOffset = nullptr;
     QLineEdit *gbTitle = nullptr;
     QSpinBox *gbCgbFlag = nullptr;
@@ -90,6 +92,15 @@ private:
 
     bool isNes() const {
         return bytes.size() >= 16 && bytes.left(4) == QByteArray("NES\x1a", 4);
+    }
+
+    bool isGb() const {
+        if (bytes.size() < 0x150) return false;
+        unsigned char checksum = 0;
+        for (int i = 0x134; i <= 0x14c; ++i)
+            checksum = static_cast<unsigned char>(
+                checksum - static_cast<unsigned char>(bytes[i]) - 1);
+        return checksum == static_cast<unsigned char>(bytes[0x14d]);
     }
 
     void buildInspectorTab() {
@@ -214,7 +225,10 @@ private:
         auto *layout = new QVBoxLayout(page);
         auto *controls = new QHBoxLayout;
         tileMode = new QComboBox;
-        tileMode->addItems({"GB / GBC / CGB 2bpp", "NES 2bpp"});
+        tileMode->addItems({"GB / DMG VRAM dump", "GBC VRAM bank 0 dump",
+                            "CGB VRAM bank 1 dump", "NES CHR ROM / dump"});
+        tilePalette = new QComboBox;
+        tilePalette->addItems({"DMG green", "Grayscale", "Amber", "Blue LCD"});
         tileOffset = new QSpinBox;
         tileOffset->setRange(0, 0x7fffffff);
         tileOffset->setDisplayIntegerBase(16);
@@ -225,13 +239,16 @@ private:
         controls->addWidget(new QLabel("Format"));
         controls->addWidget(tileMode);
         controls->addSpacing(20);
-        controls->addWidget(new QLabel("ROM offset"));
+        controls->addWidget(new QLabel("Palette"));
+        controls->addWidget(tilePalette);
+        controls->addSpacing(12);
+        controls->addWidget(new QLabel("Data offset"));
         controls->addWidget(tileOffset);
         controls->addWidget(render);
         controls->addWidget(exportPng);
         controls->addStretch();
         layout->addLayout(controls);
-        auto *note = new QLabel("Static ROM tile-pattern preview. This is not live emulator VRAM; compressed and game-specific graphics need separate decoding.");
+        auto *note = new QLabel("Reads raw 2bpp tile data from the selected ROM or .bin/.vram dump. For CGB, open the desired VRAM bank dump; this is not a live emulator memory connection and does not decompress game-specific assets.");
         note->setWordWrap(true);
         layout->addWidget(note);
         tilePreview = new QLabel;
@@ -250,7 +267,7 @@ private:
         if (modified && QMessageBox::question(this, "Unsaved changes", "Discard changes and open another ROM?") != QMessageBox::Yes)
             return;
         const QString path = QFileDialog::getOpenFileName(this, "Open ROM", {},
-            "ROM images (*.gb *.gbc *.sgb *.nes *.unf *.unif);;All files (*)");
+            "ROM and VRAM data (*.gb *.gbc *.sgb *.nes *.unf *.unif *.bin *.vram);;All files (*)");
         if (path.isEmpty()) return;
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) {
@@ -263,6 +280,8 @@ private:
             return;
         }
         filePath = path;
+        const QString suffix = QFileInfo(path).suffix().toLower();
+        rawBinary = (suffix == "vram") || (suffix == "bin" && !isNes() && !isGb());
         modified = false;
         setWindowModified(false);
         setWindowTitle("N0Rec ROMTool — " + QFileInfo(path).fileName() + "[*]");
@@ -308,7 +327,16 @@ private:
             gbCartType->setEnabled(false);
             gbRomSizeCode->setEnabled(false);
             gbRamSizeCode->setEnabled(false);
-        } else if (bytes.size() >= 0x150) {
+        } else if (rawBinary) {
+            text = QString("System: Raw binary / VRAM data\\nSize: %1 bytes\\nUse the Tiles tab to select a 2bpp layout and palette.")
+                .arg(bytes.size());
+            gbTitle->setEnabled(false);
+            gbTitle->setText("Raw binary data");
+            gbCgbFlag->setEnabled(false);
+            gbCartType->setEnabled(false);
+            gbRomSizeCode->setEnabled(false);
+            gbRamSizeCode->setEnabled(false);
+        } else if (isGb()) {
             const auto u = [this](int i) { return static_cast<unsigned char>(bytes[i]); };
             const unsigned cart = u(0x147), cgb = u(0x143);
             const unsigned romCode = u(0x148), ramCode = u(0x149);
@@ -346,7 +374,7 @@ private:
     }
 
     void applyGbHeader() {
-        if (isNes() || bytes.size() < 0x150) return;
+        if (isNes() || rawBinary || !isGb()) return;
         const int length = (gbCgbFlag->value() & 0x80) ? 11 : 16;
         QByteArray title = gbTitle->text().toLatin1();
         if (title.size() > length) {
@@ -441,7 +469,13 @@ private:
         if (bytes.isEmpty()) return;
         const int start = tileOffset->value();
         tileImage = QImage(128, 128, QImage::Format_RGB32);
-        const QRgb shades[4] = {qRgb(245,245,235), qRgb(170,180,160), qRgb(90,105,95), qRgb(25,35,30)};
+        static const QRgb palettes[4][4] = {
+            {qRgb(224,248,208), qRgb(136,192,112), qRgb(52,104,86), qRgb(8,24,32)},
+            {qRgb(255,255,255), qRgb(170,170,170), qRgb(85,85,85), qRgb(0,0,0)},
+            {qRgb(255,240,190), qRgb(205,155,90), qRgb(135,85,45), qRgb(45,25,15)},
+            {qRgb(215,235,255), qRgb(135,175,215), qRgb(65,105,155), qRgb(15,35,75)}
+        };
+        const QRgb *shades = palettes[tilePalette->currentIndex()];
         tileImage.fill(shades[0]);
         for (int tile = 0; tile < 64; ++tile) {
             const int base = start + tile * 16;
@@ -458,8 +492,8 @@ private:
             }
         }
         tilePreview->setPixmap(QPixmap::fromImage(tileImage).scaled(tileImage.size() * 3, Qt::KeepAspectRatio, Qt::FastTransformation));
-        statusBar()->showMessage(QString("Rendered up to 64 2bpp tiles from %1 (%2 layout)")
-            .arg(hexValue(start, 6)).arg(tileMode->currentIndex() == 0 ? "GB/CGB" : "NES"));
+        statusBar()->showMessage(QString("Rendered up to 64 tiles from %1 — %2, %3")
+            .arg(hexValue(start, 6)).arg(tileMode->currentText()).arg(tilePalette->currentText()));
     }
 
     void exportTiles() {
@@ -492,7 +526,7 @@ private:
     void saveRomAs() {
         if (bytes.isEmpty()) return;
         const QString path = QFileDialog::getSaveFileName(this, "Save ROM As", filePath,
-            "ROM images (*.gb *.gbc *.nes);;All files (*)");
+            "ROM and VRAM data (*.gb *.gbc *.nes *.bin *.vram);;All files (*)");
         if (path.isEmpty()) return;
         filePath = path;
         saveRom();
