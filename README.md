@@ -106,7 +106,13 @@ This is not yet a general-purpose NES emulator or a complete NES static recompil
 
 ## ROMTool
 
-The current `n0rec-romtool` command-line utility supports:
+The current ROMTool work has two frontends:
+- `n0rec-romtool` — command-line inspection, strings, fixed-width replacement, IPS patching, and self-tests.
+- `n0rec-romtool-gui` — Qt 6 editor with header inspection, printable-string listing, a paged hex editor, GB title editing with checksum recalculation, and a basic 2bpp tile-pattern preview for GB/GBC/CGB and NES layouts.
+
+The tile preview reads pattern bytes from the ROM file. It is not a live VRAM debugger. The GUI is an initial editor foundation; advanced mapper-aware graphics extraction, compression decoding, richer palette controls, and patch workflows are still in progress.
+
+The command-line utility supports:
 
 ```sh
 build/n0rec-romtool inspect game.gb
@@ -117,14 +123,6 @@ build/n0rec-romtool ips-create original.gb edited.gb -o changes.ips
 build/n0rec-romtool ips-apply original.gb changes.ips -o restored.gb
 build/n0rec-romtool selftest
 ```
-
-The planned Qt 6 ROMTool is a graphical ROM editor with:
-- header and cartridge inspection;
-- printable string search with offsets;
-- a byte-level hex editor and byte-pattern search;
-- tile/pattern viewers for GB, GBC/CGB, and NES layouts;
-- safe header/ROM ID editing and checksum recalculation where the format defines checksums;
-- IPS patch creation and application.
 
 A ROM file does not necessarily contain the live VRAM contents. The tile viewer must distinguish graphics data found in the ROM from actual runtime VRAM; live VRAM inspection requires a runtime capture, emulator integration, or a supported save-state format. Game-specific compression and pointer tables also require game-specific decoding.
 
