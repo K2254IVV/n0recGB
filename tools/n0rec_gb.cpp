@@ -887,8 +887,13 @@ int main(int argc, char **argv) {
         else if (a[0] != '-') rompath = a;
         else { fprintf(stderr, "неизвестный флаг %s\n", a.c_str()); return 1; }
     }
+    if (style == "macroC" || style == "macroc") style = "flat";
+    if (style != "flat" && style != "functions") {
+        fprintf(stderr, "unsupported style '%s'; available styles: functions, flat (macroC alias)\\n", style.c_str());
+        return 1;
+    }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--names names.txt] [--seeds f] [--disasm f] [--dump-cfg cfg.json] [--embed-rom] [--no-recomp] [--runtime dir]\n");
+        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat|macroC] [--names names.txt] [--seeds f] [--disasm f] [--dump-cfg cfg.json] [--embed-rom] [--no-recomp] [--runtime dir]\n");
         return 1;
     }
     std::ifstream f(rompath, std::ios::binary);
