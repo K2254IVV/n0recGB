@@ -52,6 +52,8 @@ The current GB generator supports:
 - `--humanizer none`: disable inferred routine names.
 - `--names names.txt`: user-provided symbols; user names take precedence over inferred names.
 - `--seeds seeds.txt`: add known code entry points.
+- `--autotrace`: build an interpreter-only headless project, run multiple button-input patterns, and merge executed PCs into the static seed set.
+- `--trace-frames N`: frames per auto-trace run (default: 30).
 - `--disasm output.asm` and `--cfg output.dot`: export analysis artifacts.
 - `--embed-rom`: embed the supplied ROM into the generated C project.
 - `--no-interpreter`: omit the generated interpreter and fail at unresolved runtime PCs. This is a strict static mode, not a guarantee that every ROM is fully covered.
