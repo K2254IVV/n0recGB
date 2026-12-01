@@ -345,13 +345,49 @@ void gb_invalid(uint8_t op, uint16_t pc) {
     gb_shutdown(2);
 }
 
-/* ---------- interpreter address tracing -> seeds ---------- */
+/* ---------- interpreter address and edge tracing ---------- */
+typedef struct { uint32_t from, to; } GbTraceEdge;
 static uint8_t *seen;
+static GbTraceEdge *trace_edges;
+static size_t trace_edge_count, trace_edge_capacity;
+static uint32_t trace_previous;
+static int trace_has_previous;
+
+static int compare_trace_edges(const void *left, const void *right) {
+    const GbTraceEdge *a = (const GbTraceEdge *)left;
+    const GbTraceEdge *b = (const GbTraceEdge *)right;
+    if (a->from != b->from) return a->from < b->from ? -1 : 1;
+    if (a->to != b->to) return a->to < b->to ? -1 : 1;
+    return 0;
+}
+
 void gb_note_interp(uint16_t pc) {
+    uint32_t idx;
     if (pc >= 0x8000) return;
-    if (!seen) seen = calloc(nbanks * 0x4000, 1);
-    uint32_t idx = pc < 0x4000 ? pc : (rom_bank << 14) | (pc & 0x3FFF);
-    if (idx < nbanks * 0x4000) seen[idx] = 1;
+    if (!seen) seen = (uint8_t *)calloc(nbanks * 0x4000, 1);
+    idx = pc < 0x4000 ? pc : (rom_bank << 14) | (pc & 0x3FFF);
+    if (idx >= nbanks * 0x4000) return;
+    if (seen) seen[idx] = 1;
+
+    if (trace_has_previous && trace_edge_count < 1000000u) {
+        if (trace_edge_count == trace_edge_capacity) {
+            size_t next_capacity = trace_edge_capacity ? trace_edge_capacity * 2u : 256u;
+            if (next_capacity > 1000000u) next_capacity = 1000000u;
+            GbTraceEdge *grown = (GbTraceEdge *)realloc(
+                trace_edges, next_capacity * sizeof(*trace_edges));
+            if (grown) {
+                trace_edges = grown;
+                trace_edge_capacity = next_capacity;
+            }
+        }
+        if (trace_edge_count < trace_edge_capacity) {
+            trace_edges[trace_edge_count].from = trace_previous;
+            trace_edges[trace_edge_count].to = idx;
+            ++trace_edge_count;
+        }
+    }
+    trace_previous = idx;
+    trace_has_previous = 1;
 }
 
 /* ---------- bus ---------- */
@@ -534,6 +570,9 @@ void wr(uint16_t a, uint8_t v) {
 
 /* ---------- startup / shutdown ---------- */
 void gb_reset(void) {
+    trace_edge_count = 0;
+    trace_has_previous = 0;
+    if (seen) memset(seen, 0, nbanks * 0x4000);
     if (gb_cgb) { RA = 0x11; FZ = 1; FN = 0; FH = 0; FC = 0; RB = 0x00; RC = 0x00; RD = 0xFF; RE = 0x56; RH = 0x00; RL = 0x0D; }
     else { RA = 0x01; FZ = 1; FN = 0; FH = 1; FC = 1; RB = 0x00; RC = 0x13; RD = 0x00; RE = 0xD8; RH = 0x01; RL = 0x4D; }
     SP = 0xFFFE; PC = 0x0100; IME = 0; ei_pend = 0;
@@ -575,6 +614,26 @@ void gb_save(void) {
                     if (i < 0x4000) fprintf(f, "00:%04x\n", i);
                     else fprintf(f, "%02x:%04x\n", i >> 14, 0x4000 | (i & 0x3FFF));
                 }
+            fclose(f);
+        }
+    }
+    const char *ep = getenv("N0REC_TRACE_EDGES");
+    if (ep && trace_edge_count) {
+        FILE *f;
+        qsort(trace_edges, trace_edge_count, sizeof(*trace_edges), compare_trace_edges);
+        f = fopen(ep, "w");
+        if (f) {
+            uint32_t previous_from = UINT32_MAX, previous_to = UINT32_MAX;
+            fprintf(f, "# EDGE source_bank:source_address target_bank:target_address\n");
+            for (size_t i = 0; i < trace_edge_count; ++i) {
+                uint32_t from = trace_edges[i].from, to = trace_edges[i].to;
+                if (from == previous_from && to == previous_to) continue;
+                fprintf(f, "EDGE %02x:%04x %02x:%04x\n",
+                        from >> 14, from < 0x4000 ? from : 0x4000 | (from & 0x3FFF),
+                        to >> 14, to < 0x4000 ? to : 0x4000 | (to & 0x3FFF));
+                previous_from = from;
+                previous_to = to;
+            }
             fclose(f);
         }
     }
