@@ -879,11 +879,12 @@ static bool collect_gb_autotrace(const char *self_path, const string &rom_path,
 
 int main(int argc, char **argv) {
     string rompath, out, seeds, disasm, cfgfile, rtdir, style = "functions", namesf, target, humanizer = "dragon1633";
-    bool no_recomp = false, no_interpreter = false, embed = false;
+    bool no_recomp = false, no_interpreter = false, embed = false, autotrace = false;
+    int trace_frames = 30;
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
         if (a == "--help" || a == "-h") {
-            puts("n0rec-build --target gb|gbc -o out_dir [--style humanized|macroc|functions|flat] [--humanizer dragon1633|none] [--names file] [--seeds file] [--disasm file] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] ROM.gb");
+            puts("n0rec-build --target gb|gbc -o out_dir [--style humanized|macroc|functions|flat] [--humanizer dragon1633|none] [--names file] [--seeds file] [--disasm file] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] [--autotrace] [--trace-frames N] ROM.gb");
             return 0;
         }
         auto next = [&]() -> string { return i + 1 < argc ? argv[++i] : ""; };
@@ -898,12 +899,14 @@ int main(int argc, char **argv) {
         else if (a == "--target") target = next();
         else if (a == "--no-recomp") no_recomp = true;
         else if (a == "--no-interpreter") no_interpreter = true;
+        else if (a == "--autotrace") autotrace = true;
+        else if (a == "--trace-frames") trace_frames = std::max(1, std::atoi(next().c_str()));
         else if (a == "--embed-rom") embed = true;
         else if (a[0] != '-') rompath = a;
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 1; }
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-build --target gb|gbc -o out_dir [--style humanized|macroc|functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds file] [--disasm file] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] ROM.gb\n");
+        fprintf(stderr, "n0rec-build --target gb|gbc -o out_dir [--style humanized|macroc|functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds file] [--disasm file] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] [--autotrace] [--trace-frames N] ROM.gb\n");
         return 1;
     }
     if (style == "humanized") style = "functions";
@@ -926,6 +929,7 @@ int main(int argc, char **argv) {
     if (data.size() < 0x150) { fprintf(stderr, "ROM image is too small\n"); return 1; }
     Rom rom(data);
     if (no_recomp && no_interpreter) { fprintf(stderr, "--no-interpreter requires static recompilation; remove --no-recomp\n"); return 1; }
+    if (autotrace && no_recomp) { fprintf(stderr, "--autotrace performs an interpreter-only discovery pass before recompilation; do not combine it with --no-recomp\n"); return 1; }
     g_target_cgb = target == "gbc";
     if (humanizer != "dragon1633" && humanizer != "none") {
         fprintf(stderr, "humanizer must be dragon1633 or none\n"); return 1;
@@ -940,6 +944,13 @@ int main(int argc, char **argv) {
             int b, a;
             if (sscanf(ln.c_str(), "%x:%x", &b, &a) == 2) sd.push_back({b, a});
         }
+    }
+    if (autotrace) {
+        std::vector<std::pair<int, int>> traced_seeds;
+        if (!collect_gb_autotrace(argv[0], rompath, target, trace_frames, traced_seeds)) return 1;
+        sd.insert(sd.end(), traced_seeds.begin(), traced_seeds.end());
+        std::sort(sd.begin(), sd.end());
+        sd.erase(std::unique(sd.begin(), sd.end()), sd.end());
     }
     std::map<uint32_t, Ins> ins;
     std::set<uint32_t> heads;
