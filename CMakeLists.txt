@@ -25,7 +25,8 @@ add_executable(n0rec-test-fixtures tests/make_fixtures.c)
 add_executable(n0rec-nes-runtime runtime/nes/main.c runtime/nes/nes.c)
 target_include_directories(n0rec-nes-runtime PRIVATE runtime/nes)
 
-add_executable(n0rec-nes tools/n0rec_nes.cpp)
+add_executable(n0rec-nes tools/n0rec_nes.cpp runtime/nes/nes.c)
+target_include_directories(n0rec-nes PRIVATE runtime/nes)
 target_compile_features(n0rec-nes PRIVATE cxx_std_17)
 
 option(N0REC_BUILD_NES_SDL "Build the SDL3 NES runtime frontend" OFF)
