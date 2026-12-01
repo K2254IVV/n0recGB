@@ -331,8 +331,8 @@ private:
             gbRamSizeCode->setEnabled(true);
             gbCgbFlag->setValue(cgb);
             gbCartType->setValue(cart);
-            gbRomSizeCode->setValue(rc);
-            gbRamSizeCode->setValue(ram);
+            gbRomSizeCode->setValue(romCode);
+            gbRamSizeCode->setValue(ramCode);
         } else {
             text = "Unknown or truncated ROM format.";
             gbTitle->setEnabled(false);
