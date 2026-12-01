@@ -11,13 +11,13 @@ void gb_serial_set_exchange(gb_serial_exchange_fn fn, void *user);
 void gb_camera_submit_luma(const uint8_t *pixels, size_t size);
 int gb_camera_take_luma(uint8_t *out, size_t size);
 
-/* ---- регистры SM83 (флаги отдельными байтами 0/1 - так быстрее и проще генерировать) ---- */
+/* ---- SM83 registers (flags are separate 0/1 bytes for simpler, faster code generation) ---- */
 extern uint8_t RA, RB, RC, RD, RE, RH, RL;
 extern uint8_t FZ, FN, FH, FC;
 extern uint16_t SP, PC;
 extern uint8_t IME, ei_pend;
-extern uint8_t IFR, IER; /* FF0F (5 бит), FFFF */
-extern uint32_t rom_bank; /* эффективный банк для 4000-7FFF */
+extern uint8_t IFR, IER; /* FF0F (5 bits), FFFF. */
+extern uint32_t rom_bank; /* Effective ROM bank mapped at 4000-7FFF. */
 
 #define BC ((uint16_t)((RB << 8) | RC))
 #define DE ((uint16_t)((RD << 8) | RE))
@@ -35,7 +35,7 @@ extern uint32_t rom_bank; /* эффективный банк для 4000-7FFF */
 #define TRACE(a) ((void)0)
 #endif
 
-/* ---- память / время ---- */
+/* ---- Memory / timing ---- */
 uint8_t rd(uint16_t a);
 void wr(uint16_t a, uint8_t v);
 void gb_tick(int tcycles);
@@ -79,24 +79,24 @@ static inline uint8_t X_SWAP(uint8_t v) { v = (uint8_t)((v << 4) | (v >> 4)); FZ
 static inline uint8_t X_SRL(uint8_t v) { FC = v & 1; v >>= 1; FZ = !v; FN = FH = 0; return v; }
 #define BIT(n, v) do { FZ = !(((v) >> (n)) & 1); FN = 0; FH = 1; } while (0)
 
-/* ---- управление выполнением ---- */
+/* ---- Execution control ---- */
 void gb_halt(void);
 void gb_stop(void);
 extern int gb_cgb;
 extern int gb_skip_render;
-extern const int GEN_TARGET_CGB; /* 0 = gb, 1 = gbc (задаётся флагом --target при рекомпиляции) */
+extern const int GEN_TARGET_CGB; /* 0 = gb, 1 = gbc (selected with --target during recompilation). */
 void gb_service_irq(void);
 void gb_invalid(uint8_t op, uint16_t pc);
 void gb_note_interp(uint16_t pc);
-void gb_interp_step(void); /* сгенерирован: gb_interp.c */
-void gb_run(void);         /* сгенерирован: game_gen.c   */
+void gb_interp_step(void); /* Generated in gb_interp.c. */
+void gb_run(void);         /* Generated in game_gen.c. */
 
 #define GB_KEY(pc) ((pc) >= 0x8000 ? 0xFFFFFFFFu : ((pc) >= 0x4000 ? ((rom_bank << 16) | (pc)) : (uint32_t)(pc)))
 #define CHK_IRQ(pcv) do { if (IME && (IFR & IER & 0x1F)) { PC = (pcv); gb_service_irq(); pc = PC; goto dispatch; } } while (0)
 
 #define CHK_IRQ_RET(pcv) do { if (IME && (IFR & IER & 0x1F)) { PC = (pcv); gb_service_irq(); return PC; } } while (0)
 
-/* ---- инициализация/платформа ---- */
+/* ---- Initialization / platform ---- */
 extern const uint32_t GEN_ROM_CRC32;
 extern const char *const GEN_ROM_TITLE;
 extern const int GEN_NUM_INSTR;
@@ -112,6 +112,6 @@ void apu_write(uint16_t a, uint8_t v);
 extern void (*apu_sink)(int16_t l, int16_t r);
 void gb_reset(void);
 void gb_shutdown(int code);
-void gb_save(void); /* сохранить .sav и seeds, не завершая процесс */
-extern int gb_max_frames; /* headless: 0 = бесконечно */
+void gb_save(void); /* Save .sav and seed data without exiting the process. */
+extern int gb_max_frames; /* Headless mode: 0 means unlimited frames. */
 extern const char *gb_ppm_path;
