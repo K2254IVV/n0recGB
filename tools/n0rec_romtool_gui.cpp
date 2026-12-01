@@ -1,6 +1,8 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QFile>
+#include <QFileInfo>
+#include <QKeySequence>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHeaderView>
@@ -427,17 +429,5 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     RomToolWindow window;
     window.show();
-    if (argc > 1) {
-        const QString path = QString::fromLocal8Bit(argv[1]);
-        QFile file(path);
-        if (file.open(QIODevice::ReadOnly)) {
-            // Open through the normal UI path so all views are refreshed consistently.
-            QMetaObject::invokeMethod(&window, [&window, path] {
-                auto *action = window.findChild<QAction *>();
-                Q_UNUSED(action);
-                Q_UNUSED(path);
-            }, Qt::QueuedConnection);
-        }
-    }
     return app.exec();
 }
