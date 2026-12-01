@@ -10,6 +10,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMenuBar>
+#include <QPixmap>
+#include <QAbstractItemView>
+#include <QStringList>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
