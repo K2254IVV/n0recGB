@@ -24,7 +24,7 @@ cmake --build build --parallel
 The current executables are:
 - `build/n0rec-build` — unified build CLI (currently GB/GBC C generation).
 - `build/n0rec-gb` — legacy GB/GBC analyzer and C source generator alias.
-- `build/n0rec-nes` — NES 6502 analyzer, CFG exporter, and runtime-guided path tracer.
+- `build/n0rec-nes` — NES 6502 analyzer, basic-block CFG exporter, and runtime-guided path tracer.
 - `build/n0rec-nes-runtime` — the reusable NES runtime C library.
 - `build/n0rec-nes-smoke` — test-only headless runner for synthetic smoke tests.
 - `build/n0rec-romtool` — command-line ROM inspection and patch utility.
@@ -113,7 +113,7 @@ build/n0rec-nes game.nes --seeds extra-seeds.txt --cfg seeded.dot
 
 Auto-tracing currently uses the experimental NROM runtime, runs several input patterns, and records the observed PC/edge set. Incomplete runs are counted and reported because the runtime still supports only a limited opcode subset. Observed edges are marked separately in the CFG; they do not prove that unobserved branches are unreachable.
 
-The NES runtime is a reusable C library under `runtime/nes`, linked into MASTER844 for auto-tracing and into the optional SDL3 frontend. The headless executable is a test-only smoke runner, not a separate runtime product. It is currently an experimental NROM mapper 0 implementation with a limited official-opcode subset, basic CPU bus and PPU register handling, background tile rendering, and a headless framebuffer export. An optional SDL3 frontend can be built with:
+MASTER844 exports basic-block CFGs with branch/call/return edges and separately marked runtime-observed edges. The NES runtime is a reusable C library under `runtime/nes`, linked into MASTER844 for auto-tracing and into the optional SDL3 frontend. The headless executable is a test-only smoke runner, not a separate runtime product. It is currently an experimental NROM mapper 0 implementation with a limited official-opcode subset, basic CPU bus and PPU register handling, background tile rendering, and a headless framebuffer export. An optional SDL3 frontend can be built with:
 
 ```sh
 cmake -S . -B build -DN0REC_BUILD_NES_SDL=ON
