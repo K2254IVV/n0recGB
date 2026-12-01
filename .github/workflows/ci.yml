@@ -38,6 +38,9 @@ jobs:
           printf '\x20\x02\x18\xfe\x18\xfe' | dd of="$temp_dir/smoke.gb" bs=1 seek=256 conv=notrunc status=none
           build/n0rec-build --target gb -o "$temp_dir/game" --dump-cfg "$temp_dir/cfg.json" "$temp_dir/smoke.gb"
           test -s "$temp_dir/cfg.json"
+          jq -e . "$temp_dir/cfg.json" >/dev/null
+          jq -e '.natural_loops | type == "array"' "$temp_dir/cfg.json" >/dev/null
+          jq -e '.if_regions | type == "array"' "$temp_dir/cfg.json" >/dev/null
           grep -q '"condition": 1' "$temp_dir/cfg.json"
           grep -q '"condition": 2' "$temp_dir/cfg.json"
           build/n0rec-build --target gb --style macroC -o "$temp_dir/game-macroc" "$temp_dir/smoke.gb"

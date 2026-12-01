@@ -541,7 +541,7 @@ static string emit_ir_json(const N0RecProgram &program) {
             if (j) members += ", ";
             members += std::to_string(loop.blocks[j]);
         }
-        w(F("    {\\\"header\\\": %u, \\\"latch\\\": %u, \\\"blocks\\\": [%s]}%s",
+        w(F("    {\"header\": %u, \"latch\": %u, \"blocks\": [%s]}%s",
             loop.header, loop.latch, members.c_str(),
             i + 1 == loops.count ? "" : ","));
     }
@@ -549,7 +549,7 @@ static string emit_ir_json(const N0RecProgram &program) {
     w("  \"if_regions\": [");
     for (size_t i = 0; i < if_regions.count; ++i) {
         const N0RecIfRegion &region = if_regions.items[i];
-        w(F("    {\\\"branch\\\": %u, \\\"taken\\\": %u, \\\"fallthrough\\\": %u, \\\"join\\\": %u, \\\"condition\\\": %u}%s",
+        w(F("    {\"branch\": %u, \"taken\": %u, \"fallthrough\": %u, \"join\": %u, \"condition\": %u}%s",
             region.branch_block, region.taken_block, region.fallthrough_block,
             region.join_block, region.condition,
             i + 1 == if_regions.count ? "" : ","));
