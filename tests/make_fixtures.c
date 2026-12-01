@@ -18,6 +18,8 @@ static int write_bytes(const char *path, const uint8_t *data, size_t size) {
 static int make_gb(const char *path) {
     uint8_t rom[0x8000] = {0};
     memcpy(rom + 0x134, "N0REC!", 6);
+    rom[0x100] = 0xc3; rom[0x101] = 0x50; rom[0x102] = 0x01;
+    rom[0x150] = 0x18; rom[0x151] = 0xfe;
     rom[0x147] = 0;
     rom[0x148] = 0;
     rom[0x149] = 0;
