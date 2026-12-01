@@ -782,7 +782,12 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 1; }
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds f] [--disasm f] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] [--runtime dir]\n");
+        fprintf(stderr, "n0rec-build --target gb|gbc -o out_dir [--style humanized|functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds file] [--disasm file] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] ROM.gb\n");
+        return 1;
+    }
+    if (style == "humanized") style = "functions";
+    if (style != "functions" && style != "flat") {
+        fprintf(stderr, "unsupported GB output style '%s' (use humanized, functions, or flat)\n", style.c_str());
         return 1;
     }
     std::ifstream f(rompath, std::ios::binary);
