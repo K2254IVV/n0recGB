@@ -352,19 +352,19 @@ int main(int argc, char **argv) {
     }
 
     std::ostringstream dot;
-    dot << "digraph MASTER844 {\\n  graph [rankdir=TB];\\n  node [shape=box,fontname=monospace];\\n";
+    dot << "digraph MASTER844 {\n  graph [rankdir=TB];\n  node [shape=box,fontname=monospace];\n";
     for (size_t id = 0; id < blocks.size(); ++id) {
         const BasicBlock &block = blocks[id];
-        dot << "  b" << id << " [label=\\\"";
+        dot << "  b" << id << " [label=\"";
         const auto name = names.find(block.start);
-        if (name != names.end()) dot << name->second << "\\\\n";
+        if (name != names.end()) dot << name->second << "\\n";
         dot << "block $" << std::hex << block.start;
         for (uint16_t pc : block.pcs) {
             const Ins &instruction = instructions.at(pc);
-            dot << "\\\\n$" << std::hex << pc << "  " << instruction.d.name
+            dot << "\\n$" << std::hex << pc << "  " << instruction.d.name
                 << " " << operand(prg, pc, instruction.d);
         }
-        dot << "\\\"];\\n";
+        dot << "\"];\n";
     }
 
     std::set<std::pair<int, int>> emitted_edges;
@@ -374,7 +374,7 @@ int main(int argc, char **argv) {
         if (!emitted_edges.insert(key).second) return;
         const bool observed = observed_block_edges.count(key) != 0;
         dot << "  b" << from << " -> b" << to << " [style=" << style
-            << ",label=\\\"" << label << (observed ? " / observed" : "") << "\\\"];\\n";
+            << ",label=\"" << label << (observed ? " / observed" : "") << "\"];\n";
     };
 
     for (size_t id = 0; id < blocks.size(); ++id) {
@@ -408,7 +408,7 @@ int main(int argc, char **argv) {
     for (const auto &edge : observed_block_edges) {
         if (!emitted_edges.count(edge)) add_edge(edge.first, edge.second, "runtime observed", "dotted");
     }
-    dot << "}\\n";
+    dot << "}\n";
 
     if (!asm_path.empty()) { std::ofstream out(asm_path); out << assembly.str(); }
     if (!cfg_path.empty()) { std::ofstream out(cfg_path); out << dot.str(); }
