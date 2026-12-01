@@ -31,8 +31,26 @@ target_compile_definitions(n0rec-build PRIVATE
   N0REC_RUNTIME_DIR="${CMAKE_CURRENT_SOURCE_DIR}/runtime/gb"
 )
 
+add_library(n0rec-nes-runtime STATIC runtime/nes/nes.c)
+target_include_directories(n0rec-nes-runtime PUBLIC runtime/nes)
+if(MSVC)
+  target_compile_options(n0rec-nes-runtime PRIVATE /W4)
+else()
+  target_compile_options(n0rec-nes-runtime PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(n0rec-test-fixtures tests/make_fixtures.c)
+  add_executable(n0rec-nes-runtime-tests tests/test_nes_runtime.c)
+  target_link_libraries(n0rec-nes-runtime-tests PRIVATE n0rec-nes-runtime)
+  set(N0REC_TEST_GB_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/n0rec-smoke.gb")
+  set(N0REC_TEST_NES_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/n0rec-smoke.nes")
+  add_test(NAME n0rec-create-fixtures
+    COMMAND n0rec-test-fixtures "${N0REC_TEST_GB_FIXTURE}" "${N0REC_TEST_NES_FIXTURE}")
+  add_test(NAME n0rec-nes-runtime
+    COMMAND n0rec-nes-runtime-tests "${N0REC_TEST_NES_FIXTURE}")
+  set_tests_properties(n0rec-nes-runtime PROPERTIES DEPENDS n0rec-create-fixtures)
   add_executable(n0rec-ir-tests tests/test_ir.c)
   target_link_libraries(n0rec-ir-tests PRIVATE n0rec-ir)
   add_test(NAME n0rec-ir-tests COMMAND n0rec-ir-tests)
