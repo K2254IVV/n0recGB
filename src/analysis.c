@@ -27,7 +27,8 @@ bool n0rec_ir_compute_dominators(const N0RecProgram *program,
     if (!result) return false;
     memset(result, 0, sizeof(*result));
     if (!program || !program->block_count ||
-        entry_block >= program->block_count) return false;
+        entry_block >= program->block_count ||
+        !n0rec_ir_validate(program, NULL, 0)) return false;
 
     n = program->block_count;
     words = (n + 63u) / 64u;
@@ -109,7 +110,8 @@ bool n0rec_ir_find_natural_loops(const N0RecProgram *program,
     memset(result, 0, sizeof(*result));
     if (!program || !dominators ||
         dominators->block_count != program->block_count ||
-        (program->block_count && !dominators->bits)) return false;
+        (program->block_count && !dominators->bits) ||
+        !n0rec_ir_validate(program, NULL, 0)) return false;
 
     for (size_t e = 0; e < program->edge_count; ++e) {
         const N0RecEdge *edge = &program->edges[e];

@@ -71,6 +71,7 @@ bool n0rec_ir_add_edge(N0RecProgram *program, const N0RecEdge *edge) {
         edge->to_block >= program->block_count ||
         edge->kind < N0REC_EDGE_FALLTHROUGH ||
         edge->kind > N0REC_EDGE_RUNTIME_OBSERVED ||
+        edge->condition > N0REC_CONDITION_CARRY ||
         program->edge_count >= UINT32_MAX) return false;
     if (!grow_array((void **)&program->edges, &program->edge_capacity,
                     program->edge_count, sizeof(*program->edges))) return false;
@@ -103,12 +104,27 @@ bool n0rec_ir_validate(const N0RecProgram *program,
     if (!program) return fail(error, error_capacity, "program is null");
     if (program->arch < N0REC_ARCH_GB || program->arch > N0REC_ARCH_NES)
         return fail(error, error_capacity, "unknown target architecture");
+    if ((program->instruction_count && !program->instructions) ||
+        (program->block_count && !program->blocks) ||
+        (program->edge_count && !program->edges) ||
+        (program->function_count && !program->functions))
+        return fail(error, error_capacity, "program array is missing");
+    if (program->instruction_count > program->instruction_capacity ||
+        program->block_count > program->block_capacity ||
+        program->edge_count > program->edge_capacity ||
+        program->function_count > program->function_capacity)
+        return fail(error, error_capacity, "program count exceeds array capacity");
 
     for (i = 0; i < program->instruction_count; ++i) {
         const N0RecInstruction *insn = &program->instructions[i];
         if (!insn->size) return fail(error, error_capacity, "instruction has zero size");
         if (insn->operand_count > 3)
             return fail(error, error_capacity, "instruction has too many operands");
+        for (size_t operand = 0; operand < insn->operand_count; ++operand) {
+            if (insn->operands[operand].kind < N0REC_OPERAND_REGISTER ||
+                insn->operands[operand].kind > N0REC_OPERAND_SYMBOL)
+                return fail(error, error_capacity, "instruction operand kind is invalid");
+        }
         if (insn->cycles_max < insn->cycles_min)
             return fail(error, error_capacity, "instruction cycle range is invalid");
         if (!memchr(insn->mnemonic, '\0', sizeof(insn->mnemonic)))
@@ -130,6 +146,10 @@ bool n0rec_ir_validate(const N0RecProgram *program,
         if (edge->from_block >= program->block_count ||
             edge->to_block >= program->block_count)
             return fail(error, error_capacity, "control-flow edge references a missing block");
+        if (edge->kind < N0REC_EDGE_FALLTHROUGH ||
+            edge->kind > N0REC_EDGE_RUNTIME_OBSERVED ||
+            edge->condition > N0REC_CONDITION_CARRY)
+            return fail(error, error_capacity, "control-flow edge type or condition is invalid");
     }
 
     for (i = 0; i < program->function_count; ++i) {
