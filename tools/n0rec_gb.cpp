@@ -786,7 +786,7 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 1; }
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-build --target gb|gbc -o out_dir [--style humanized|functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds file] [--disasm file] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] ROM.gb\n");
+        fprintf(stderr, "n0rec-build --target gb|gbc -o out_dir [--style humanized|macroc|functions|flat] [--humanizer dragon1633|none] [--names names.txt] [--seeds file] [--disasm file] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] ROM.gb\n");
         return 1;
     }
     if (style == "humanized") style = "functions";
