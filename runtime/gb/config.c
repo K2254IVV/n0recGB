@@ -183,7 +183,7 @@ static int find_preset(const char *n) {
 static const char *FNAMES[GB_FILTER_COUNT] = {"nearest", "scale2x", "scale3x", "scale4x", "eagle2x", "bilinear", "sharp"};
 static int parse_filter(const char *s, int def) {
     for (int i = 0; i < GB_FILTER_COUNT; i++) if (!strcasecmp(s, FNAMES[i])) return i;
-    if (!strcasecmp(s, "hq2x")) { fprintf(stderr, "config.ini: hq2x is not available yet, использую scale2x\n"); return GB_FILTER_SCALE2X; }
+    if (!strcasecmp(s, "hq2x")) { fprintf(stderr, "config.ini: hq2x is not available yet, using scale2x\n"); return GB_FILTER_SCALE2X; }
     fprintf(stderr, "config.ini: unknown filter '%s'\n", s);
     return def;
 }
