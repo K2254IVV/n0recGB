@@ -889,7 +889,7 @@ int main(int argc, char **argv) {
     }
     if (style == "macroC" || style == "macroc") style = "flat";
     if (style != "flat" && style != "functions") {
-        fprintf(stderr, "unsupported style '%s'; available styles: functions, flat (macroC alias)\\n", style.c_str());
+        fprintf(stderr, "unsupported style '%s'; available styles: functions, flat (macroC alias)\n", style.c_str());
         return 1;
     }
     if (rompath.empty() || out.empty()) {
