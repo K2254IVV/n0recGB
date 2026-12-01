@@ -11,46 +11,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Build compiler and C++ ROM Workshop
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel 2
-          build/n0rec-romtool selftest
-      - name: Install Qt6 runtime dependencies
+      - name: Install Qt6 and zlib development dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y qt6-base-dev zlib1g-dev
-      - name: Build generated game and Qt6 launcher without embedding its ROM
+
+      - name: Build compiler, ROM tools, and native test fixture generator
         run: |
-          python3 - <<'PY'
-          rom = bytearray(0x8000)
-          rom[0x134:0x13A] = b"N0REC!"
-          rom[0x147:0x14A] = bytes([0, 0, 0])
-          checksum = 0
-          for value in rom[0x134:0x14D]:
-              checksum = (checksum - value - 1) & 0xFF
-          rom[0x14D] = checksum
-          total = sum(rom) - rom[0x14E] - rom[0x14F]
-          rom[0x14E] = (total >> 8) & 0xFF
-          rom[0x14F] = total & 0xFF
-          open("/tmp/n0rec-fixture.gb", "wb").write(rom)
-          PY
-          build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-qt-project --target gb
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+          test -x build/n0rec-romtool-gui
+          QT_QPA_PLATFORM=offscreen build/n0rec-romtool-gui --smoke-test
+          build/n0rec-romtool selftest
+          build/n0rec-test-fixtures /tmp/n0rec-fixture.gb /tmp/nrom-fixture.nes
+          build/n0rec-build --help | grep -q 'humanized|macroc'
+          if build/n0rec-build --target nes -o /tmp/n0rec-nes-not-ready /tmp/nrom-fixture.nes 2>/tmp/n0rec-nes-backend-error; then exit 1; fi
+          grep -q 'NES static C code generation is not implemented yet' /tmp/n0rec-nes-backend-error
+          build/n0rec-romtool strings /tmp/n0rec-fixture.gb --min-length 5 | grep -q 'N0REC!'
+          build/n0rec-romtool inspect /tmp/nrom-fixture.nes | grep -q 'mapper: 0'
+
+      - name: Build generated GB projects and Qt6 launcher
+        run: |
+          build/n0rec-build --target gb -o /tmp/n0rec-qt-project --style humanized /tmp/n0rec-fixture.gb
           cmake -S /tmp/n0rec-qt-project -B /tmp/n0rec-qt-build -DN0REC_FRONTEND=headless
           cmake --build /tmp/n0rec-qt-build --parallel 2
           test -x /tmp/n0rec-qt-build/game
           test -x /tmp/n0rec-qt-build/game-runtime
-          # Strict static mode must not link the interpreter.
+
+          set -o pipefail
+          build/n0rec-build --target gb -o /tmp/n0rec-autotrace --autotrace --trace-frames 1 /tmp/n0rec-fixture.gb 2>&1 | tee /tmp/n0rec-autotrace.log
+          grep -q 'Auto-trace:' /tmp/n0rec-autotrace.log
+          test -s /tmp/n0rec-autotrace/game_gen.c
+
+          build/n0rec-build --target gb -o /tmp/n0rec-macroc --style macroc /tmp/n0rec-fixture.gb
+          cmake -S /tmp/n0rec-macroc -B /tmp/n0rec-macroc-build -DN0REC_FRONTEND=headless -DN0REC_BUILD_LAUNCHER=OFF
+          cmake --build /tmp/n0rec-macroc-build --parallel 2
+
           build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-static --target gb --no-interpreter
           ! grep -q 'gb_interp.c' /tmp/n0rec-static/CMakeLists.txt
           test ! -f /tmp/n0rec-static/gb_interp.c
           cmake -S /tmp/n0rec-static -B /tmp/n0rec-static-build -DN0REC_FRONTEND=headless
           cmake --build /tmp/n0rec-static-build --parallel 2
-          # Embedded ROMs bypass the Qt6 picker entirely.
+
           build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-embedded --target gb --embed-rom
           ! grep -q 'Qt6' /tmp/n0rec-embedded/CMakeLists.txt
           cmake -S /tmp/n0rec-embedded -B /tmp/n0rec-embedded-build -DN0REC_FRONTEND=headless
@@ -58,22 +60,11 @@ jobs:
 
       - name: Smoke-test NESRuntime and MASTER844 with synthetic NROM
         run: |
-          python3 - <<'PY'
-          rom = bytearray(16 + 16384 + 8192)
-          rom[0:4] = b"NES\x1a"
-          rom[4] = 1  # 16 KiB PRG
-          rom[5] = 1  # 8 KiB CHR
-          rom[16:20] = bytes([0xA9, 0x02, 0x8D, 0x00])  # LDA #2; STA $2000 (rest below)
-          rom[20:24] = bytes([0x20, 0xA9, 0x3F, 0x8D])
-          rom[24:28] = bytes([0x06, 0x20, 0xA9, 0x00])
-          rom[28:32] = bytes([0x8D, 0x06, 0x20, 0xA9])
-          rom[32:36] = bytes([0x0F, 0x8D, 0x07, 0x20])
-          rom[36:39] = bytes([0x4C, 0x24, 0x80])  # JMP $8024
-          rom[16 + 0x3FFC:16 + 0x3FFE] = bytes([0x00, 0x80])
-          open("/tmp/nrom-fixture.nes", "wb").write(rom)
-          PY
-          build/n0rec-nes-runtime /tmp/nrom-fixture.nes --frames 1 --ppm /tmp/nrom.ppm
+          build/n0rec-nes-smoke /tmp/nrom-fixture.nes --frames 1 --ppm /tmp/nrom.ppm
           test -s /tmp/nrom.ppm
-          build/n0rec-nes /tmp/nrom-fixture.nes --asm /tmp/nrom.asm --cfg /tmp/nrom.dot
+          build/n0rec-nes /tmp/nrom-fixture.nes --asm /tmp/nrom.asm --cfg /tmp/nrom.dot --autotrace --trace-frames 1 --trace /tmp/nrom.trace
           grep -q 'reset' /tmp/nrom.asm
           grep -q 'digraph MASTER844' /tmp/nrom.dot
+          grep -q 'block' /tmp/nrom.dot
+          grep -q 'observed' /tmp/nrom.dot
+          grep -q '^PC ' /tmp/nrom.trace

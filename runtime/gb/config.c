@@ -12,45 +12,45 @@ uint32_t gb_pal[4] = {0xFFE0F8D0, 0xFF88C070, 0xFF346856, 0xFF081820};
 uint32_t gb_pal_obj[2][4] = {{0xFFE0F8D0, 0xFF88C070, 0xFF346856, 0xFF081820}, {0xFFE0F8D0, 0xFF88C070, 0xFF346856, 0xFF081820}};
 
 static const char DEFAULT_INI[] =
-    "; N0Rec config.ini - настройки лежат рядом с игрой. Строки с ; - комментарии.\n"
+    "; N0Rec config.ini - settings are stored beside the game. Lines beginning with ; are comments.\n"
     "\n"
     "[Video]\n"
-    "; множитель размера окна (160x144 * WindowScale)\n"
+    "; window scale factor (160x144 * WindowScale)\n"
     "WindowScale=4\n"
-    "; Filter: nearest (по умолчанию) | scale2x | scale3x | scale4x | eagle2x | bilinear | sharp\n"
-    ";   (hq2x пока нет). bilinear - линейная интерполяция, sharp - чёткие пиксели + сглаживание краёв\n"
+    "; Filter: nearest (default) | scale2x | scale3x | scale4x | eagle2x | bilinear | sharp\n"
+    ";   (hq2x is not available yet). bilinear - linear interpolation; sharp keeps crisp pixels with smoothed edges\n"
     "Filter=nearest\n"
-    "; фильтр ТОЛЬКО для спрайтов (фон остаётся как в Filter). same = как Filter.\n"
-    "; Пример: Filter=nearest, SpriteFilter=scale2x - гладкие спрайты на чётком фоне\n"
+    "; filter sprites ONLY (the background keeps using Filter). same = follow Filter.\n"
+    "; Example: Filter=nearest, SpriteFilter=scale2x gives smooth sprites on a crisp background\n"
     "SpriteFilter=same\n"
-    "; Effect: none | scanlines | lcdgrid  (эффекты экрана поверх картинки)\n"
+    "; Effect: none | scanlines | lcdgrid  (screen effects applied over the image)\n"
     "Effect=none\n"
-    "; Aspect: integer (целые множители, чёткие пиксели) | fit (с сохранением пропорций) |\n"
-    ";         stretch (на всё окно) | W:H - растянуть под соотношение, напр. 16:9 или 4:3 (widescreen)\n"
+    "; Aspect: integer (integer scaling with crisp pixels) | fit (preserve aspect ratio) |\n"
+    ";         stretch (fill the window) | W:H - scale to an aspect ratio such as 16:9 or 4:3 (widescreen)\n"
     "Aspect=integer\n"
-    "; 1 = запуск в полноэкранном режиме (переключение клавишей Fullscreen)\n"
+    "; 1 = start in fullscreen mode (toggle with the Fullscreen binding)\n"
     "Fullscreen=0\n"
-    "; 1 = окно без рамки (borderless)\n"
+    "; 1 = borderless window (borderless)\n"
     "Borderless=0\n"
-    "; лимит спрайтов на строку: 0 = без лимита (на железе 10, из-за этого в играх мигают спрайты)\n"
+    "; per-scanline sprite limit: 0 disables the limit (original hardware allows 10, which can cause sprite flicker)\n"
     "SpriteLimit=0\n"
     "\n"
     "[Emulation]\n"
-    "; скорость в процентах, 100 = как на железе. Время игры масштабируется целиком, логика не ломается\n"
+    "; speed percentage; 100 matches hardware speed. Game time is scaled consistently without changing game logic\n"
     "Speed=100\n"
-    "; скорость при удержании клавиши FastForward, %; 0 = без ограничения\n"
+    "; speed while holding FastForward, in percent; 0 is unlimited\n"
     "FastForwardSpeed=0\n"
-    "; auto = если не успеваем за 60 FPS, пропускаем отрисовку кадров (игра идёт в нормальном темпе); off = не пропускать\n"
+    "; auto skips rendering when the frontend cannot keep up with 60 FPS (game logic remains at normal speed); off disables skipping\n"
     "FrameSkip=auto\n"
-    "; 1 = цветокоррекция для GBC (как у настоящего экрана)\n"
+    "; 1 = color correction for GBC (similar to the original display)\n"
     "ColorCorrection=1\n"
     "\n"
     "[Palette]\n"
-    "; палитра DMG-игр (GBC-игры используют свои цвета). Список пресетов - в README\n"
-    "; dmg pocket light gray bw sepia amber ocean sunset ... (см. README) | custom\n"
+    "; palette for DMG games (GBC games use their own colors). See README for presets\n"
+    "; dmg pocket light gray bw sepia amber ocean sunset ... (see README) | custom\n"
     "Preset=dmg\n"
-    "; отдельные палитры спрайтов (по умолчанию = Preset): Obj0Preset= / Obj1Preset=\n"
-    "; используются при Preset=custom, формат RRGGBB, от светлого к тёмному\n"
+    "; separate sprite palettes (default = Preset): Obj0Preset= / Obj1Preset=\n"
+    "; used with Preset=custom; RRGGBB format, light to dark\n"
     "Color0=E0F8D0\n"
     "Color1=88C070\n"
     "Color2=346856\n"
@@ -58,21 +58,21 @@ static const char DEFAULT_INI[] =
     "\n"
     "[Audio]\n"
     "Enabled=1\n"
-    "; громкость 0..100\n"
+    "; volume 0..100\n"
     "Volume=60\n"
     "SampleRate=48000\n"
-    "; включение каналов APU по отдельности (удобно для отладки)\n"
+    "; enable APU channels individually (useful for debugging)\n"
     "Channel1=1\n"
     "Channel2=1\n"
     "Channel3=1\n"
     "Channel4=1\n"
     "\n"
     "[Input]\n"
-    "; на одно действие можно несколько привязок через запятую.\n"
-    "; клавиши: имена SDL/Qt (Right, Z, Return, Backspace, Escape, Tab, F11 ...)\n"
-    "; геймпад (только SDL-фронтенд): Pad:South Pad:East Pad:West Pad:North Pad:Back Pad:Start\n"
+    "; multiple comma-separated bindings can be assigned to each action.\n"
+    "; keyboard keys: SDL/Qt names (Right, Z, Return, Backspace, Escape, Tab, F11 ...)\n"
+    "; gamepad (SDL frontend only): Pad:South Pad:East Pad:West Pad:North Pad:Back Pad:Start\n"
     ";   Pad:LeftShoulder Pad:RightShoulder Pad:LeftStick Pad:RightStick Pad:DPadUp/Down/Left/Right\n"
-    ";   Pad:StickUp/Down/Left/Right (левый стик) Pad:LeftTrigger Pad:RightTrigger\n"
+    ";   Pad:StickUp/Down/Left/Right (left stick) Pad:LeftTrigger Pad:RightTrigger\n"
     "Right=Right, Pad:DPadRight, Pad:StickRight\n"
     "Left=Left, Pad:DPadLeft, Pad:StickLeft\n"
     "Up=Up, Pad:DPadUp, Pad:StickUp\n"
@@ -82,7 +82,7 @@ static const char DEFAULT_INI[] =
     "Select=Backspace, Pad:Back\n"
     "Start=Return, Pad:Start\n"
     "Exit=Escape\n"
-    "; удерживать для ускорения\n"
+    "; hold to fast-forward\n"
     "FastForward=Tab, Pad:RightShoulder\n"
     "Fullscreen=F11\n";
 
@@ -183,8 +183,8 @@ static int find_preset(const char *n) {
 static const char *FNAMES[GB_FILTER_COUNT] = {"nearest", "scale2x", "scale3x", "scale4x", "eagle2x", "bilinear", "sharp"};
 static int parse_filter(const char *s, int def) {
     for (int i = 0; i < GB_FILTER_COUNT; i++) if (!strcasecmp(s, FNAMES[i])) return i;
-    if (!strcasecmp(s, "hq2x")) { fprintf(stderr, "config.ini: hq2x пока нет, использую scale2x\n"); return GB_FILTER_SCALE2X; }
-    fprintf(stderr, "config.ini: неизвестный фильтр '%s'\n", s);
+    if (!strcasecmp(s, "hq2x")) { fprintf(stderr, "config.ini: hq2x is not available yet, using scale2x\n"); return GB_FILTER_SCALE2X; }
+    fprintf(stderr, "config.ini: unknown filter '%s'\n", s);
     return def;
 }
 
@@ -211,7 +211,7 @@ void gb_config_load(const char *dir) {
     snprintf(gb_cfg.aspect, sizeof gb_cfg.aspect, "%.15s", get("Video", "Aspect", geti("Video", "IntegerScale", 1) ? "integer" : "fit"));
     gb_cfg.sprite_limit = geti("Video", "SpriteLimit", 0);
     gb_cfg.speed = geti("Emulation", "Speed", 100);
-    if (gb_cfg.speed < 0) gb_cfg.speed = 100; else if (gb_cfg.speed > 0 && gb_cfg.speed < 10) gb_cfg.speed = 10; /* 0 = без ограничения */
+    if (gb_cfg.speed < 0) gb_cfg.speed = 100; else if (gb_cfg.speed > 0 && gb_cfg.speed < 10) gb_cfg.speed = 10; /* 0 = unlimited */
     gb_cfg.ff_speed = geti("Emulation", "FastForwardSpeed", 0);
     gb_cfg.frameskip_auto = !strcasecmp(get("Emulation", "FrameSkip", "auto"), "auto");
     gb_cfg.color_correct = geti("Emulation", "ColorCorrection", 1);
@@ -224,7 +224,7 @@ void gb_config_load(const char *dir) {
     } else {
         int p = find_preset(pre);
         if (p >= 0) memcpy(base, PRESETS[p].c, sizeof base);
-        else fprintf(stderr, "config.ini: неизвестная палитра '%s', использую dmg\n", pre);
+        else fprintf(stderr, "config.ini: unknown palette '%s', using dmg\n", pre);
     }
     memcpy(gb_pal, base, sizeof base);
     for (int o = 0; o < 2; o++) {
@@ -258,7 +258,7 @@ int gb_bind_split(const char *s, char out[][32], int max) {
     return n;
 }
 
-/* ================= масштабирование ================= */
+/* ================= Scaling ================= */
 static uint32_t tmpA[GB_BUF_PIXELS], tmpB[GB_BUF_PIXELS], tmpC[GB_BUF_PIXELS];
 
 static int filter_factor(int f) {
@@ -329,7 +329,7 @@ static void replicate(const uint32_t *s, int w, int h, int k, uint32_t *d) {
         for (int x = 0; x < w * k; x++) d[y * w * k + x] = s[(y / k) * w + x / k];
 }
 
-/* Масштабирует слой 160x144 выбранным фильтром, возвращает множитель. */
+/* Scale a 160x144 layer with the selected filter and return the scale factor. */
 static int scale_layer(const uint32_t *src, int f, uint32_t *dst) {
     switch (f) {
     case GB_FILTER_SCALE2X: scale2x_buf(src, 160, 144, dst); return 2;
