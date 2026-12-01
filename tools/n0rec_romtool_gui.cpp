@@ -44,11 +44,11 @@ public:
         buildTilesTab();
 
         auto *fileMenu = menuBar()->addMenu("&File");
-        fileMenu->addAction("Open ROM...", this, [this] { openRom(); }, QKeySequence::Open);
-        fileMenu->addAction("Save", this, [this] { saveRom(); }, QKeySequence::Save);
-        fileMenu->addAction("Save As...", this, [this] { saveRomAs(); }, QKeySequence::SaveAs);
+        fileMenu->addAction("Open ROM...", QKeySequence::Open, this, [this] { openRom(); });
+        fileMenu->addAction("Save", QKeySequence::Save, this, [this] { saveRom(); });
+        fileMenu->addAction("Save As...", QKeySequence::SaveAs, this, [this] { saveRomAs(); });
         fileMenu->addSeparator();
-        fileMenu->addAction("Quit", this, &QWidget::close, QKeySequence::Quit);
+        fileMenu->addAction("Quit", QKeySequence::Quit, this, [this] { close(); });
         statusBar()->showMessage("Open a GB, GBC, or iNES ROM to begin");
     }
 
@@ -368,14 +368,14 @@ private:
             QMessageBox::information(this, "Hex search", "Enter a non-empty hex byte pattern.");
             return;
         }
-        const int start = std::min(hexOffset->value() + 1, bytes.size());
-        int found = bytes.indexOf(pattern, start);
+        const qsizetype start = std::min<qsizetype>(hexOffset->value() + 1, bytes.size());
+        qsizetype found = bytes.indexOf(pattern, start);
         if (found < 0 && start > 0) found = bytes.indexOf(pattern, 0);
         if (found < 0) {
             statusBar()->showMessage("Pattern not found");
             return;
         }
-        hexOffset->setValue(found);
+        hexOffset->setValue(static_cast<int>(found));
         refreshHex();
         statusBar()->showMessage(QString("Pattern found at %1").arg(hexValue(found, 6)));
     }
