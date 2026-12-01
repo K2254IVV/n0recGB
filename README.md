@@ -25,6 +25,7 @@ The current executables are:
 - `build/n0rec-nes` — initial NES 6502 analyzer and reachable-code CFG exporter.
 - `build/n0rec-nes-runtime` — the NES runtime's headless frame runner.
 - `build/n0rec-romtool` — command-line ROM inspection and patch utility.
+- `build/n0rec-romtool-gui` — Qt 6 ROM editor and inspection frontend.
 - `build/n0rec-test-fixtures` — creates synthetic GB and NES images for tests.
 
 The unified `n0rec-build --target gb|gbc|nes` interface is the intended public CLI. It is not yet implemented for all targets; do not treat it as available until this README and the build targets are updated together.
