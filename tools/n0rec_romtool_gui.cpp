@@ -75,6 +75,7 @@ private:
     QSpinBox *hexOffset = nullptr;
     QLineEdit *hexSearch = nullptr;
     QLabel *tilePreview = nullptr;
+    QImage tileImage;
     QComboBox *tileMode = nullptr;
     QSpinBox *tileOffset = nullptr;
     QLineEdit *gbTitle = nullptr;
@@ -199,12 +200,14 @@ private:
         tileOffset->setPrefix("0x");
         tileOffset->setMaximumWidth(160);
         auto *render = new QPushButton("Render tiles");
+        auto *exportPng = new QPushButton("Export PNG...");
         controls->addWidget(new QLabel("Format"));
         controls->addWidget(tileMode);
         controls->addSpacing(20);
         controls->addWidget(new QLabel("ROM offset"));
         controls->addWidget(tileOffset);
         controls->addWidget(render);
+        controls->addWidget(exportPng);
         controls->addStretch();
         layout->addLayout(controls);
         auto *note = new QLabel("Static ROM tile-pattern preview. This is not live emulator VRAM; compressed and game-specific graphics need separate decoding.");
@@ -218,6 +221,7 @@ private:
         scroll->setWidgetResizable(true);
         layout->addWidget(scroll);
         connect(render, &QPushButton::clicked, this, [this] { renderTiles(); });
+        connect(exportPng, &QPushButton::clicked, this, [this] { exportTiles(); });
         tabs->addTab(page, "Tiles / VRAM");
     }
 
@@ -383,9 +387,9 @@ private:
     void renderTiles() {
         if (bytes.isEmpty()) return;
         const int start = tileOffset->value();
-        QImage image(128, 128, QImage::Format_RGB32);
+        tileImage = QImage(128, 128, QImage::Format_RGB32);
         const QRgb shades[4] = {qRgb(245,245,235), qRgb(170,180,160), qRgb(90,105,95), qRgb(25,35,30)};
-        image.fill(shades[0]);
+        tileImage.fill(shades[0]);
         for (int tile = 0; tile < 64; ++tile) {
             const int base = start + tile * 16;
             if (base < 0 || base + 15 >= bytes.size()) break;
@@ -396,13 +400,27 @@ private:
                 for (int x = 0; x < 8; ++x) {
                     const int bit = 7 - x;
                     const int color = ((lo >> bit) & 1) | (((hi >> bit) & 1) << 1);
-                    image.setPixel(tx + x, ty + y, shades[color]);
+                    tileImage.setPixel(tx + x, ty + y, shades[color]);
                 }
             }
         }
-        tilePreview->setPixmap(QPixmap::fromImage(image).scaled(image.size() * 3, Qt::KeepAspectRatio, Qt::FastTransformation));
+        tilePreview->setPixmap(QPixmap::fromImage(tileImage).scaled(tileImage.size() * 3, Qt::KeepAspectRatio, Qt::FastTransformation));
         statusBar()->showMessage(QString("Rendered up to 64 2bpp tiles from %1 (%2 layout)")
             .arg(hexValue(start, 6)).arg(tileMode->currentIndex() == 0 ? "GB/CGB" : "NES"));
+    }
+
+    void exportTiles() {
+        if (tileImage.isNull()) {
+            QMessageBox::information(this, "Tile export", "Render a tile preview first.");
+            return;
+        }
+        const QString path = QFileDialog::getSaveFileName(this, "Export tile atlas", "tiles.png", "PNG image (*.png)");
+        if (path.isEmpty()) return;
+        if (!tileImage.save(path, "PNG")) {
+            QMessageBox::critical(this, "Export failed", "Could not write the PNG image.");
+            return;
+        }
+        statusBar()->showMessage(QString("Exported tile atlas to %1").arg(path));
     }
 
     void saveRom() {
