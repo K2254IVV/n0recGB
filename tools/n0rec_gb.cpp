@@ -765,6 +765,10 @@ int main(int argc, char **argv) {
     bool no_recomp = false, no_interpreter = false, embed = false;
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
+        if (a == "--help" || a == "-h") {
+            puts("n0rec-build --target gb|gbc -o out_dir [--style humanized|functions|flat] [--humanizer dragon1633|none] [--names file] [--seeds file] [--disasm file] [--cfg graph.dot] [--embed-rom] [--no-recomp] [--no-interpreter] ROM.gb");
+            return 0;
+        }
         auto next = [&]() -> string { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "-o" || a == "--out") out = next();
         else if (a == "--seeds") seeds = next();
