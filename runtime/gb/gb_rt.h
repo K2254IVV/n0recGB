@@ -1,4 +1,4 @@
-/* N0Rec / GB runtime: состояние CPU, память, хелперы для сгенерированного кода. */
+/* N0Rec / GB runtime: CPU state, memory, and helpers for generated code. */
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
