@@ -187,3 +187,109 @@ bool n0rec_ir_find_natural_loops(const N0RecProgram *program,
     }
     return true;
 }
+
+
+bool n0rec_ir_compute_postdominators(const N0RecProgram *program,
+                                     N0RecDominators *result) {
+    size_t n, words, i, w;
+    uint64_t *bits;
+    uint8_t *is_exit;
+    bool changed;
+    size_t exit_count = 0;
+
+    if (!result) return false;
+    memset(result, 0, sizeof(*result));
+    if (!program || !program->block_count ||
+        !n0rec_ir_validate(program, NULL, 0)) return false;
+
+    n = program->block_count;
+    words = (n + 63u) / 64u;
+    if (words && n > SIZE_MAX / words / sizeof(uint64_t)) return false;
+    bits = (uint64_t *)calloc(n * words, sizeof(uint64_t));
+    is_exit = (uint8_t *)calloc(n, 1);
+    if (!bits || !is_exit) {
+        free(bits);
+        free(is_exit);
+        return false;
+    }
+
+    for (i = 0; i < n; ++i) {
+        bool has_successor = false;
+        for (size_t e = 0; e < program->edge_count; ++e) {
+            const N0RecEdge *edge = &program->edges[e];
+            if (edge->from_block == i && edge->kind != N0REC_EDGE_CALL) {
+                has_successor = true;
+                break;
+            }
+        }
+        if (!has_successor) {
+            is_exit[i] = 1;
+            ++exit_count;
+        }
+    }
+    if (!exit_count) {
+        free(bits);
+        free(is_exit);
+        return false;
+    }
+
+    for (i = 0; i < n; ++i) {
+        uint64_t *row = bits + i * words;
+        if (is_exit[i]) {
+            bit_set(row, i);
+        } else {
+            for (w = 0; w < words; ++w) row[w] = UINT64_MAX;
+            if (n % 64u) row[words - 1] &= (UINT64_C(1) << (n % 64u)) - 1u;
+        }
+    }
+
+    do {
+        changed = false;
+        for (i = 0; i < n; ++i) {
+            uint64_t *row = bits + i * words;
+            uint64_t *next;
+            bool has_successor = false;
+            if (is_exit[i]) continue;
+            next = (uint64_t *)malloc(words * sizeof(uint64_t));
+            if (!next) {
+                free(bits);
+                free(is_exit);
+                return false;
+            }
+            memset(next, 0, words * sizeof(uint64_t));
+
+            for (size_t e = 0; e < program->edge_count; ++e) {
+                const N0RecEdge *edge = &program->edges[e];
+                const uint64_t *successor;
+                if (edge->from_block != i || edge->kind == N0REC_EDGE_CALL)
+                    continue;
+                successor = bits + (size_t)edge->to_block * words;
+                if (!has_successor) {
+                    memcpy(next, successor, words * sizeof(uint64_t));
+                    has_successor = true;
+                } else {
+                    for (w = 0; w < words; ++w) next[w] &= successor[w];
+                }
+            }
+
+            bit_set(next, i);
+            if (memcmp(row, next, words * sizeof(uint64_t)) != 0) {
+                memcpy(row, next, words * sizeof(uint64_t));
+                changed = true;
+            }
+            free(next);
+        }
+    } while (changed);
+
+    free(is_exit);
+    result->block_count = n;
+    result->word_count = words;
+    result->bits = bits;
+    return true;
+}
+
+bool n0rec_ir_postdominates(const N0RecDominators *postdominators,
+                            uint32_t postdominator,
+                            uint32_t block) {
+    return n0rec_ir_dominates(postdominators, postdominator, block);
+}

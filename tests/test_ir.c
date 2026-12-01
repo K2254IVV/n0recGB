@@ -90,6 +90,28 @@ int main(void) {
         CHECK(loops.items[0].block_count == 2);
         n0rec_ir_free_loops(&loops);
         n0rec_ir_free_dominators(&dominators);
+
+        {
+            N0RecDominators postdominators;
+            N0RecEdge branch_edges[] = {
+                {0, 1, N0REC_EDGE_BRANCH, N0REC_CONDITION_NOT_ZERO},
+                {0, 2, N0REC_EDGE_FALLTHROUGH, N0REC_CONDITION_ZERO},
+                {1, 3, N0REC_EDGE_FALLTHROUGH, N0REC_CONDITION_ALWAYS},
+                {2, 3, N0REC_EDGE_FALLTHROUGH, N0REC_CONDITION_ALWAYS}
+            };
+            N0RecProgram branch_graph;
+            n0rec_ir_init(&branch_graph, N0REC_ARCH_GB);
+            for (int i = 0; i < 4; ++i)
+                CHECK(n0rec_ir_add_block(&branch_graph, &data_block, NULL));
+            for (size_t i = 0; i < sizeof(branch_edges) / sizeof(branch_edges[0]); ++i)
+                CHECK(n0rec_ir_add_edge(&branch_graph, &branch_edges[i]));
+            CHECK(n0rec_ir_compute_postdominators(&branch_graph, &postdominators));
+            CHECK(n0rec_ir_postdominates(&postdominators, 3, 0));
+            CHECK(!n0rec_ir_postdominates(&postdominators, 1, 0));
+            CHECK(n0rec_ir_postdominates(&postdominators, 3, 1));
+            n0rec_ir_free_dominators(&postdominators);
+            n0rec_ir_free(&branch_graph);
+        }
         n0rec_ir_free(&graph);
     }
 

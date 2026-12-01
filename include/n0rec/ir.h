@@ -152,6 +152,11 @@ typedef struct {
 bool n0rec_ir_compute_dominators(const N0RecProgram *program,
                                  uint32_t entry_block,
                                  N0RecDominators *result);
+bool n0rec_ir_compute_postdominators(const N0RecProgram *program,
+                                     N0RecDominators *result);
+bool n0rec_ir_postdominates(const N0RecDominators *postdominators,
+                            uint32_t postdominator,
+                            uint32_t block);
 void n0rec_ir_free_dominators(N0RecDominators *dominators);
 bool n0rec_ir_dominates(const N0RecDominators *dominators,
                         uint32_t dominator,
