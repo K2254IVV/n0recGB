@@ -7,21 +7,23 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+
 add_executable(n0rec-gb tools/n0rec_gb.cpp)
 target_compile_definitions(n0rec-gb PRIVATE N0REC_RUNTIME_DIR="${CMAKE_CURRENT_SOURCE_DIR}/runtime/gb")
 
 add_executable(n0rec-romtool tools/n0rec_romtool.cpp)
 target_compile_features(n0rec-romtool PRIVATE cxx_std_17)
 
-# NESRuntime bring-up (NROM mapper 0, headless CPU/PPU frame runner).
+add_executable(n0rec-test-fixtures tests/make_fixtures.c)
+
+# NESRuntime is part of the project runtime. n0rec-nes is the ROM analysis/compiler tool.
 add_executable(n0rec-nes-runtime runtime/nes/main.c runtime/nes/nes.c)
 target_include_directories(n0rec-nes-runtime PRIVATE runtime/nes)
 
-# MASTER844: 6502 disassembly, reachable CFG and conservative NES I/O humanizer.
 add_executable(n0rec-nes tools/n0rec_nes.cpp)
 target_compile_features(n0rec-nes PRIVATE cxx_std_17)
 
-option(N0REC_BUILD_NES_SDL "Build the SDL3 NESRuntime window frontend" OFF)
+option(N0REC_BUILD_NES_SDL "Build the SDL3 NES runtime frontend" OFF)
 if(N0REC_BUILD_NES_SDL)
   find_package(SDL3 REQUIRED CONFIG)
   add_executable(n0rec-nes-sdl runtime/nes/sdl_main.c runtime/nes/nes.c)
