@@ -432,6 +432,8 @@ private:
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     RomToolWindow window;
+    if (argc > 1 && QString::fromLocal8Bit(argv[1]) == "--smoke-test")
+        return 0;
     window.show();
     return app.exec();
 }
