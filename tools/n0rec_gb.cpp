@@ -431,7 +431,8 @@ static bool build_ir(const Rom &rom,
             if (flow.tgt >= 0) {
                 int target_bank = rom.ctx_bank(flow.tgt, last.bank);
                 if (target_bank >= 0 &&
-                    !add_target_edge(KEY(target_bank, flow.tgt), ir_edge_kind(flow))) {
+                    !add_target_edge(KEY(target_bank, flow.tgt), ir_edge_kind(flow),
+                                     ir_condition_code(flow.cond))) {
                     error = "unable to append control-flow edge to shared IR";
                     n0rec_ir_free(program);
                     return false;
