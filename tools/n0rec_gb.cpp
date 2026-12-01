@@ -795,6 +795,10 @@ int main(int argc, char **argv) {
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (data.size() < 0x150) { fprintf(stderr, "ROM image is too small\n"); return 1; }
     Rom rom(data);
+    if (target == "nes") {
+        fprintf(stderr, "NES analysis is available through n0rec-nes, but NES static C code generation is not implemented yet.\n");
+        return 1;
+    }
     if (target != "gb" && target != "gbc") {
         fprintf(stderr, "select a target: --target gb (DMG) or --target gbc (Game Boy Color).\n");
         fprintf(stderr, "ROM header byte 0x143 is 0x%02X (%s)\n", data[0x143],
