@@ -10,7 +10,8 @@ Requirements:
 - CMake 3.16+
 - A C11 compiler
 - A C++17 compiler for the analysis and editing tools
-- Qt 6 Widgets and zlib for the optional generated GB launcher
+- Qt 6 Widgets for the ROMTool GUI
+- zlib for the optional generated GB launcher
 - SDL3 for the interactive runtime frontend
 
 Build the current toolset:
