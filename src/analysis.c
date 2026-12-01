@@ -194,6 +194,7 @@ bool n0rec_ir_compute_postdominators(const N0RecProgram *program,
     size_t n, words, i, w;
     uint64_t *bits;
     uint8_t *is_exit;
+    uint8_t *can_reach_exit;
     bool changed;
     size_t exit_count = 0;
 
@@ -207,9 +208,11 @@ bool n0rec_ir_compute_postdominators(const N0RecProgram *program,
     if (words && n > SIZE_MAX / words / sizeof(uint64_t)) return false;
     bits = (uint64_t *)calloc(n * words, sizeof(uint64_t));
     is_exit = (uint8_t *)calloc(n, 1);
-    if (!bits || !is_exit) {
+    can_reach_exit = (uint8_t *)calloc(n, 1);
+    if (!bits || !is_exit || !can_reach_exit) {
         free(bits);
         free(is_exit);
+        free(can_reach_exit);
         return false;
     }
 
@@ -224,14 +227,38 @@ bool n0rec_ir_compute_postdominators(const N0RecProgram *program,
         }
         if (!has_successor) {
             is_exit[i] = 1;
+            can_reach_exit[i] = 1;
             ++exit_count;
         }
     }
     if (!exit_count) {
         free(bits);
         free(is_exit);
+        free(can_reach_exit);
         return false;
     }
+
+    do {
+        changed = false;
+        for (size_t e = 0; e < program->edge_count; ++e) {
+            const N0RecEdge *edge = &program->edges[e];
+            if (edge->kind != N0REC_EDGE_CALL &&
+                can_reach_exit[edge->to_block] &&
+                !can_reach_exit[edge->from_block]) {
+                can_reach_exit[edge->from_block] = 1;
+                changed = true;
+            }
+        }
+    } while (changed);
+    for (i = 0; i < n; ++i) {
+        if (!can_reach_exit[i]) {
+            free(bits);
+            free(is_exit);
+            free(can_reach_exit);
+            return false;
+        }
+    }
+    free(can_reach_exit);
 
     for (i = 0; i < n; ++i) {
         uint64_t *row = bits + i * words;

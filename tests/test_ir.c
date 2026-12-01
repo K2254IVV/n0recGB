@@ -123,6 +123,17 @@ int main(void) {
             n0rec_ir_free_dominators(&postdominators);
             n0rec_ir_free(&branch_graph);
         }
+        {
+            N0RecProgram closed_loop;
+            N0RecDominators postdominators;
+            N0RecBlock data = {0, 0, 0, 0, N0REC_BLOCK_DATA};
+            N0RecEdge loop_edge = {0, 0, N0REC_EDGE_BRANCH, N0REC_CONDITION_ALWAYS};
+            n0rec_ir_init(&closed_loop, N0REC_ARCH_GB);
+            CHECK(n0rec_ir_add_block(&closed_loop, &data, NULL));
+            CHECK(n0rec_ir_add_edge(&closed_loop, &loop_edge));
+            CHECK(!n0rec_ir_compute_postdominators(&closed_loop, &postdominators));
+            n0rec_ir_free(&closed_loop);
+        }
         n0rec_ir_free(&graph);
     }
 
