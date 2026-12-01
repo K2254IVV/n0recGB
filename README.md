@@ -22,7 +22,7 @@ cmake --build build --parallel
 
 The current executables are:
 - `build/n0rec-gb` — Game Boy / Game Boy Color analyzer and C source generator.
-- `build/n0rec-nes` — initial NES 6502 analyzer and reachable-code CFG exporter.
+- `build/n0rec-nes` — NES 6502 analyzer, CFG exporter, and runtime-guided path tracer.
 - `build/n0rec-nes-runtime` — the NES runtime's headless frame runner.
 - `build/n0rec-romtool` — command-line ROM inspection and patch utility.
 - `build/n0rec-romtool-gui` — Qt 6 ROM editor and inspection frontend.
@@ -94,6 +94,15 @@ Both should consume the shared analysis representation. A humanizer must not inv
 ## NES status
 
 `n0rec-nes` currently performs an initial NROM mapper 0 analysis pass. It decodes a subset of official 6502 instructions, discovers reachable code from the reset/NMI/IRQ vectors, and can export assembly and a conservative CFG. MASTER844 currently adds heuristic names for PPU, APU, controller, and DMA routines.
+
+MASTER844 can run the NES runtime against a set of controller-input patterns and merge observed program counters and edges into its static discovery/CFG pass:
+
+```sh
+build/n0rec-nes game.nes --autotrace --trace-frames 30 --asm game.asm --cfg game.dot --trace game.trace
+build/n0rec-nes game.nes --seeds extra-seeds.txt --cfg seeded.dot
+```
+
+Auto-tracing currently uses the experimental NROM runtime, runs several input patterns, and records the observed PC/edge set. Incomplete runs are counted and reported because the runtime still supports only a limited opcode subset. Observed edges are marked separately in the CFG; they do not prove that unobserved branches are unreachable.
 
 The NES runtime is part of the project under `runtime/nes`. It is currently an experimental NROM mapper 0 implementation with a limited official-opcode subset, basic CPU bus and PPU register handling, background tile rendering, and a headless framebuffer export. An optional SDL3 frontend can be built with:
 
