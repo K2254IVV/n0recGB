@@ -79,6 +79,10 @@ private:
     QComboBox *tileMode = nullptr;
     QSpinBox *tileOffset = nullptr;
     QLineEdit *gbTitle = nullptr;
+    QSpinBox *gbCgbFlag = nullptr;
+    QSpinBox *gbCartType = nullptr;
+    QSpinBox *gbRomSizeCode = nullptr;
+    QSpinBox *gbRamSizeCode = nullptr;
 
     static QString hexValue(quint64 value, int width = 2) {
         return QString("0x%1").arg(value, width, 16, QLatin1Char('0')).toUpper();
@@ -98,11 +102,27 @@ private:
 
         auto *form = new QFormLayout;
         gbTitle = new QLineEdit;
-        auto *applyTitle = new QPushButton("Apply GB title");
+        auto makeByteField = [] {
+            auto *field = new QSpinBox;
+            field->setRange(0, 255);
+            field->setDisplayIntegerBase(16);
+            field->setPrefix("0x");
+            field->setMaximumWidth(130);
+            return field;
+        };
+        gbCgbFlag = makeByteField();
+        gbCartType = makeByteField();
+        gbRomSizeCode = makeByteField();
+        gbRamSizeCode = makeByteField();
+        auto *applyHeader = new QPushButton("Apply GB header fields");
         form->addRow("Game Boy title", gbTitle);
-        form->addRow("", applyTitle);
+        form->addRow("CGB flag (0x143)", gbCgbFlag);
+        form->addRow("Cartridge type (0x147)", gbCartType);
+        form->addRow("ROM size code (0x148)", gbRomSizeCode);
+        form->addRow("RAM size code (0x149)", gbRamSizeCode);
+        form->addRow("", applyHeader);
         layout->addLayout(form);
-        connect(applyTitle, &QPushButton::clicked, this, [this] { applyGbTitle(); });
+        connect(applyHeader, &QPushButton::clicked, this, [this] { applyGbHeader(); });
         tabs->addTab(page, "Inspector");
     }
 
@@ -284,6 +304,10 @@ private:
                 .arg(bytes.size());
             gbTitle->setEnabled(false);
             gbTitle->setText("Not present in the iNES header");
+            gbCgbFlag->setEnabled(false);
+            gbCartType->setEnabled(false);
+            gbRomSizeCode->setEnabled(false);
+            gbRamSizeCode->setEnabled(false);
         } else if (bytes.size() >= 0x150) {
             const auto u = [this](int i) { return static_cast<unsigned char>(bytes[i]); };
             const unsigned cart = u(0x147), cgb = u(0x143);
@@ -301,24 +325,40 @@ private:
                 .arg(global == storedGlobal ? "valid" : "INVALID").arg(bytes.size());
             gbTitle->setEnabled(true);
             gbTitle->setText(title);
+            gbCgbFlag->setEnabled(true);
+            gbCartType->setEnabled(true);
+            gbRomSizeCode->setEnabled(true);
+            gbRamSizeCode->setEnabled(true);
+            gbCgbFlag->setValue(cgb);
+            gbCartType->setValue(cart);
+            gbRomSizeCode->setValue(rc);
+            gbRamSizeCode->setValue(ram);
         } else {
             text = "Unknown or truncated ROM format.";
             gbTitle->setEnabled(false);
             gbTitle->clear();
+            gbCgbFlag->setEnabled(false);
+            gbCartType->setEnabled(false);
+            gbRomSizeCode->setEnabled(false);
+            gbRamSizeCode->setEnabled(false);
         }
         inspector->setPlainText(text);
     }
 
-    void applyGbTitle() {
+    void applyGbHeader() {
         if (isNes() || bytes.size() < 0x150) return;
-        const int length = (static_cast<unsigned char>(bytes[0x143]) & 0x80) ? 11 : 16;
+        const int length = (gbCgbFlag->value() & 0x80) ? 11 : 16;
         QByteArray title = gbTitle->text().toLatin1();
         if (title.size() > length) {
             QMessageBox::warning(this, "Title too long", QString("This header has a %1-byte title field.").arg(length));
             return;
         }
         title.resize(length, '\0');
+        bytes[0x143] = static_cast<char>(gbCgbFlag->value());
         bytes.replace(0x134, length, title);
+        bytes[0x147] = static_cast<char>(gbCartType->value());
+        bytes[0x148] = static_cast<char>(gbRomSizeCode->value());
+        bytes[0x149] = static_cast<char>(gbRamSizeCode->value());
         unsigned char checksum = 0;
         for (int i = 0x134; i <= 0x14c; ++i)
             checksum = static_cast<unsigned char>(checksum - static_cast<unsigned char>(bytes[i]) - 1);
