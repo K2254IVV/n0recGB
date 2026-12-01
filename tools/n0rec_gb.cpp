@@ -290,6 +290,8 @@ static void discover(const Rom &rom, const std::vector<std::pair<int, int>> &see
 }
 
 
+static int g_target_cgb = 0;
+
 // ---------------------------------------------------------------- shared IR
 static N0RecEdgeKind ir_edge_kind(const Flow &flow) {
     if (flow.kind == "call") return N0REC_EDGE_CALL;
@@ -501,7 +503,6 @@ static string emit_ir_json(const N0RecProgram &program) {
 
 static string lab(int b, int a) { return F("L%02X_%04X", b, a); }
 
-static int g_target_cgb = 0;
 
 static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &ins, const std::set<uint32_t> &heads) {
     string o;
