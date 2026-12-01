@@ -55,7 +55,7 @@ jobs:
 
       - name: Smoke-test NESRuntime and MASTER844 with synthetic NROM
         run: |
-          build/n0rec-nes-runtime /tmp/nrom-fixture.nes --frames 1 --ppm /tmp/nrom.ppm
+          build/n0rec-nes-smoke /tmp/nrom-fixture.nes --frames 1 --ppm /tmp/nrom.ppm
           test -s /tmp/nrom.ppm
           build/n0rec-nes /tmp/nrom-fixture.nes --asm /tmp/nrom.asm --cfg /tmp/nrom.dot --autotrace --trace-frames 1 --trace /tmp/nrom.trace
           grep -q 'reset' /tmp/nrom.asm
