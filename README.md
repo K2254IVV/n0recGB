@@ -84,9 +84,10 @@ Autotracing improves path coverage but is not exhaustive; input patterns and
 frame count limit the paths that can be observed.
 
 The IR API is in `include/n0rec/ir.h`; its implementation is in `src/ir.c` and
-`src/analysis.c`. The current GB code emitters still consume the legacy decoder
-records directly. Migrating those emitters to consume the shared IR is a
-remaining task.
+`src/analysis.c`. The GB emitters now take their instruction inventory and ordering from the
+shared IR. Opcode-specific operation bodies and some control-flow details still
+come from the legacy SM83 decoder records; moving those semantics fully into IR
+is a remaining task.
 
 ## Generated project frontends
 

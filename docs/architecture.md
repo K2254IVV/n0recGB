@@ -42,7 +42,8 @@ grow, so consumers must retain indices rather than pointers across additions.
 7. Generate a standalone C project and link the selected platform runtime.
 
 The GB decoder populates and validates this IR, and the compiler can export its
-CFG and analysis results as JSON. The existing GB code emitters still consume
-legacy decoder records directly. NES native C code generation and structured
-Humanized C emission are not yet implemented. The experimental NES runtime is
+CFG and analysis results as JSON. The GB emitters use the IR for instruction
+inventory and ordering, while opcode-specific C bodies and some control-flow
+details still come from legacy SM83 decoder records. NES native C code
+generation and structured Humanized C emission are not yet implemented. The experimental NES runtime is
 currently a reusable library, not a separate user-facing emulator product.
