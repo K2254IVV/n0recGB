@@ -96,6 +96,8 @@ private:
 
     bool isGb() const {
         if (bytes.size() < 0x150) return false;
+        const QString suffix = QFileInfo(filePath).suffix().toLower();
+        if (suffix == "gb" || suffix == "gbc" || suffix == "sgb") return true;
         unsigned char checksum = 0;
         for (int i = 0x134; i <= 0x14c; ++i)
             checksum = static_cast<unsigned char>(
@@ -260,6 +262,8 @@ private:
         layout->addWidget(scroll);
         connect(render, &QPushButton::clicked, this, [this] { renderTiles(); });
         connect(exportPng, &QPushButton::clicked, this, [this] { exportTiles(); });
+        connect(tileMode, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { renderTiles(); });
+        connect(tilePalette, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { renderTiles(); });
         tabs->addTab(page, "Tiles / VRAM");
     }
 
