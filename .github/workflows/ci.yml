@@ -21,6 +21,7 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
           test -x build/n0rec-romtool-gui
+          QT_QPA_PLATFORM=offscreen build/n0rec-romtool-gui --smoke-test
           build/n0rec-romtool selftest
           build/n0rec-test-fixtures /tmp/n0rec-fixture.gb /tmp/nrom-fixture.nes
           build/n0rec-romtool strings /tmp/n0rec-fixture.gb --min-length 5 | grep -q 'N0REC!'
