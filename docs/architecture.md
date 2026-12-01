@@ -22,6 +22,8 @@ emulator-runtime dependency.
   return, indirect, or runtime-observed).
 - **Function**: a named entry block. Function boundaries are analysis metadata,
   not a requirement imposed by the source CPU.
+- **Dominators and natural loops**: graph analyses used as the foundation for
+  loop recognition and later structured control-flow recovery.
 
 Indices are stable for the lifetime of a program. Arrays may move when they
 grow, so consumers must retain indices rather than pointers across additions.
@@ -38,7 +40,8 @@ grow, so consumers must retain indices rather than pointers across additions.
 7. Generate a standalone C project and link the selected platform runtime.
 
 The GB decoder now populates and validates this IR, and the compiler can export
-its CFG as JSON. The existing GB code emitters still consume legacy decoder
+its CFG as JSON. The shared IR library also computes dominator sets and detects
+natural loops from back-edges. The existing GB code emitters still consume legacy decoder
 records directly. NES native C code generation is not yet implemented. Those
 are follow-up integration stages; this document describes the intended
 boundary, not a claim that every stage is complete.
