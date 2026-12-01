@@ -1,50 +1,118 @@
 # N0Rec — N. Old Recomp
 
-Статический рекомпилятор старых консолей N. в C. Порядок: **Game Boy / Game Boy Color** → остальное семейство GB* → NES / SNES.
+N0Rec is a static recompilation project for classic console software. The current
+working target is Game Boy / Game Boy Color (SM83). NES analysis and native C
+code generation are not yet integrated into the unified build command.
 
-## Сборка рекомпилятора и проекта игры
-```
-cmake -S . -B build && cmake --build build                 # получаем build/n0rec-gb (C++17)
-build/n0rec-gb game.gb -o out --target gb|gbc              # -> готовый проект игры (цель указывать обязательно)
-cmake -S out -B out/b && cmake --build out/b               # Linux ELF / Windows exe
-out/b/game game.gb
-```
-Фронтенд выбирается флагом CMake `-DN0REC_FRONTEND=`:
-* `sdl3` (по умолчанию) — SDL3, ROM аргументом командной строки;
-* `qt6` — окно Qt6 + звук QtMultimedia: при первом запуске диалог «Choose a path to ROM…» (путь + Browse… + OK), ROM выбирается **один раз**, копируется рядом (`game.gb`), дальше запуск без аргументов; рядом лежат `game.sav` и `config.ini`;
-* `headless` — без окна, для тестов (`--frames N --ppm out.ppm --wav out.wav --press 350:S`).
+## Build the compiler
 
-**`--target gb`** — DMG-сборка (монохром, палитры из config.ini), **`--target gbc`** — Game Boy Color (цвет, если ROM его поддерживает; обычные GB-игры идут с DMG-палитрами). Без флага рекомпилятор не работает и подсказывает значение по заголовку ROM.
+Requirements: CMake 3.16+, a C11 compiler, and a C++17 compiler.
 
-Флаг `--embed-rom` встраивает ROM в exe (запуск без аргументов; не раздавайте такой exe — внутри чужой ROM).
-ROM пользователь приносит свой, в репозитории их нет.
+\`\`\`sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+\`\`\`
 
-## Что генерируется (humanizer)
-`--style functions` (по умолчанию): код ROM разбит по функциям `fn_XXXX(pc)` — один кусок между CALL/RET. Функция возвращает адрес, с которого продолжить; внутри функции переходы — `goto loc_XXXX`, у каждой инструкции комментарий с ассемблером. Имена задаются файлом `names.txt` (создаётся при первой генерации, формат `[банк:]адрес имя`, подходит и rgbds `.sym`): переименовал, перегенерировал с `--names names.txt` — в коде `vblank_handler` вместо `fn_0040`.
-`--style flat`: один большой `gb_run()` с `goto` (старый режим, для сравнения).
-Оба режима проверены на побайтово одинаковый результат (кадры и звук).
+The build produces:
 
-Интерпретатор (`gb_interp.c`) и рекомпилированный код делаются из **одной таблицы опкодов** в `tools/n0rec_gb.cpp`; интерпретатор — страховка для кода, который статически не найден (RAM-код, jump-таблицы). Цикл улучшения: `N0REC_SEEDS=seeds.txt ./game rom.gb`, затем `n0rec-gb ... --seeds seeds.txt`.
+- \`build/n0rec-build\` — unified compiler command (GB/GBC backend at present).
+- \`build/n0rec-gb\` — compatibility name for the GB compiler.
+- \`build/libn0rec-ir.a\` — architecture-neutral C11 intermediate representation.
 
-## config.ini (рядом с exe)
-* `[Video]` WindowScale; **Filter**: `nearest` | `scale2x` | `scale3x` | `scale4x` | `eagle2x` | `bilinear` | `sharp`; **SpriteFilter** — фильтр *только для спрайтов*; **Effect**: `none` | `scanlines` | `lcdgrid`; **Aspect**: `integer` | `fit` | `stretch` | `16:9` и т.п. (widescreen — картинка растягивается до формата, не расширение мира игры); Fullscreen (borderless-фуллскрин на рабочем столе); Borderless (окно без рамки); SpriteLimit (0 = все 40, иначе 1..40; на железе 10 на строку). Alt+Enter / F11 — переключение фуллскрина. hq2x пока нет.
-* `[Emulation]` ColorCorrection (GBC); **Speed** (% от нормы, 0 = без ограничения); **FastForwardSpeed** (% при зажатой кнопке, 0 = без ограничения); **FrameSkip**=`auto` — если не успеваем, пропускаются отрисовки (логика и тайминг игры не меняются, поэтому «залоченные» игры не ломаются).
-* `[Palette]` Preset (DMG-игры): `dmg dmg-olive pocket light gray bw sepia amber ocean sunset lava candy mint grape forest blue-lcd red-led neon cga sgb-1a gbc-brown gbc-red gbc-blue gbc-green gbc-yellow gbc-pastel gbc-teal ice rose paper hacker coffee` или `custom` (Color0..3); отдельно для спрайтов `Obj0Preset` / `Obj1Preset`. Палитры «по мотивам» (не точные копии чьих-либо).
-* `[Audio]` Enabled, Volume, SampleRate, Channel1..4.
-* `[Input]` на каждое действие несколько привязок через запятую: клавиши (`Z`, `Return`, `F11`…) и геймпад `Pad:South`, `Pad:DPadLeft`, `Pad:StickRight`, `Pad:LeftTrigger`… (геймпад — только SDL3-фронтенд). Действия: Right Left Up Down A B Select Start Exit FastForward Fullscreen.
+## Compile a Game Boy ROM
 
-## Статус
-| | |
-|---|---|
-| GB (DMG) | blargg `cpu_instrs` 11/11 (`tests/run_blargg.sh` передаёт `--target gb`), оба стиля вывода; отладка на личном дампе, который в репозиторий не входит |
-| GBC | банки VRAM/WRAM, цветные палитры, атрибуты тайлов и спрайтов, HDMA, double speed; проверено самодельным тест-ROM и `cpu_instrs` в режиме GBC; реальные GBC-игры не проверялись |
-| APU | 4 канала, sweep, envelope, wave, шум; blargg `dmg_sound` 5/12 (проходят 01, 04, 05, 06, 11; не проходят 02, 03, 07, 08 — тонкости счётчика длины, 09, 10, 12 — чтение/запись wave RAM во время игры) |
-| Фронтенды | SDL3 (собирается и стартует на dummy-драйверах), Qt6 (собирается, запускается, кадр проверен скриншотом), оба не проверялись «вживую» с реальными окном/звуковой картой |
+Both argument orders are accepted:
 
-## Ограничения / план
-* Фильтр спрайтов работает по слою спрайтов целиком; группировка в метаспрайты не делается.
-* Определение банков из банка 0 в 4000–7FFF — только при ROM на 2 банка, иначе через seeds.
-* MBC2/6/7 — нет. RTC MBC3 есть (хранится в .sav, время по часам ПК), но не проверялся на реальной игре. Тайминги по инструкциям, а не по обращениям к памяти.
-* Дальше: hq2x, доводка APU по dmg_sound, mooneye/acid2, затем GBA, NES, SNES.
+\`\`\`sh
+build/n0rec-build --target gb -o out game.gb
+# or
+build/n0rec-build game.gb -o out --target gb
+cmake -S out -B out/build -DN0REC_FRONTEND=headless
+cmake --build out/build --parallel
+out/build/game game.gb
+\`\`\`
 
-Тесты: `tests/run_blargg.sh /путь/к/cpu_instrs/individual`.
+Targets:
+
+- \`gb\`: DMG / monochrome build.
+- \`gbc\`: Game Boy Color build. Color is used when supported by the ROM; regular
+  Game Boy software uses the configured DMG palettes.
+
+The target must be explicit. The compiler does not silently infer it from the
+ROM header.
+
+## Output styles
+
+- \`--style functions\` (default): legacy function-oriented C output. ROM code is
+  grouped into functions around discovered call targets. Functions return the
+  address at which execution should continue; intra-function control flow may
+  use \`goto\` labels.
+- \`--style flat\`: legacy single-dispatch \`gb_run()\` output using labels and
+  \`goto\`.
+- \`--style macroC\`: compatibility alias for \`flat\`. It is not yet a separate
+  low-level code-generation backend.
+  
+Structured Humanized C with reconstructed \`if\`, \`while\`, \`for\`, and
+\`switch/case\` is planned but is not implemented yet.
+
+## Analysis output
+
+The GB decoder builds a shared C11 IR containing decoded instructions, basic
+blocks, typed control-flow edges, and function entry points. The IR is validated
+before code generation.
+
+Use \`--dump-cfg\` to export the current analysis graph as JSON:
+
+\`\`\`sh
+build/n0rec-build --target gb -o out --dump-cfg analysis.json game.gb
+\`\`\`
+
+The IR API is in \`include/n0rec/ir.h\`; its implementation is in \`src/ir.c\`.
+The current GB code emitters still consume the legacy decoder records directly.
+Migrating those emitters to consume the shared IR is a remaining task.
+
+## Generated project frontends
+
+Select the generated project's frontend with
+\`-DN0REC_FRONTEND=<name>\`:
+
+- \`sdl3\` (default): SDL3 window, input, and audio.
+- \`qt6\`: Qt6 Widgets and QtMultimedia. On first launch, the user selects a ROM;
+  the selected file is copied beside the executable as \`game.gb\`. Save data and
+  configuration are stored beside the executable when possible.
+- \`headless\`: no window; intended for automated tests. Supports options such as
+  \`--frames\`, \`--ppm\`, \`--wav\`, and \`--press\`.
+
+SDL3 or Qt6 is only required when building the corresponding generated game
+frontend. The compiler itself does not require either GUI framework.
+
+## ROM handling
+
+The ROM is supplied by the user and is not included in this repository.
+\`--embed-rom\` embeds the supplied ROM into the generated executable. Do not
+redistribute such an executable unless you have the rights to redistribute the
+embedded ROM.
+
+## Current status and limitations
+
+- GB/GBC: the existing SM83 decoder, interpreter fallback, and generated C
+  runtime are retained from the baseline implementation.
+- Shared IR: C11 data model, allocation helpers, graph validation, GB population,
+  and JSON CFG export are implemented.
+- NES: no native C project generation through \`n0rec-build\` yet.
+- Humanized C: structured control-flow reconstruction is not implemented.
+- Runtime-guided multi-run discovery: not integrated into this baseline branch.
+- ROMTool: the Qt6 ROM editor is not yet part of this branch.
+- Real-game compatibility has not been established by the current CI workflow.
+  CI builds the compiler, tests the IR, creates a synthetic GB ROM, generates a
+  headless game project, builds it, and launches it for a smoke test.
+
+## Tests
+
+\`\`\`sh
+ctest --test-dir build --output-on-failure
+\`\`\`
+
+The optional Blargg CPU instruction test script is
+\`tests/run_blargg.sh /path/to/cpu_instrs/individual\`. The external ROM test
+suite must be provided separately and must not be committed to this repository.
