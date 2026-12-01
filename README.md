@@ -90,6 +90,8 @@ The intended output styles are:
 - **MacroC** — a C representation close to the source instruction stream, with explicit register and memory operations. It should preserve instruction-level control flow and be suitable for debugging and validation.
 - **Humanized C** — structured, readable C using `if`, `else`, `while`, `for`, `switch`, and `case` when the recovered control flow supports those structures. It should use meaningful function and variable names where the analysis has sufficient evidence.
 
+Current implementation note: GB `--style humanized` is presently DRAGON1633's function-oriented output with labels and explicit control transfers. Full recovery of structured `if`/`while`/`for`/`switch` constructs is still a development goal; it must not be inferred from routine names alone. MASTER844 currently provides conservative NES routine labels and CFG data, not a high-level C decompilation.
+
 The humanizers are architecture-specific:
 - **DRAGON1633** — SM83 / GB / GBC.
 - **MASTER844** — 6502 / NES.
