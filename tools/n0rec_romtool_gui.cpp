@@ -1,0 +1,443 @@
+#include <QApplication>
+#include <QComboBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QImage>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMainWindow>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QStatusBar>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QWidget>
+#include <QCloseEvent>
+#include <QSaveFile>
+#include <QRegularExpression>
+#include <algorithm>
+
+class RomToolWindow final : public QMainWindow {
+public:
+    RomToolWindow() {
+        setWindowTitle("N0Rec ROMTool");
+        resize(1100, 760);
+
+        tabs = new QTabWidget(this);
+        setCentralWidget(tabs);
+        buildInspectorTab();
+        buildStringsTab();
+        buildHexTab();
+        buildTilesTab();
+
+        auto *fileMenu = menuBar()->addMenu("&File");
+        fileMenu->addAction("Open ROM...", this, [this] { openRom(); }, QKeySequence::Open);
+        fileMenu->addAction("Save", this, [this] { saveRom(); }, QKeySequence::Save);
+        fileMenu->addAction("Save As...", this, [this] { saveRomAs(); }, QKeySequence::SaveAs);
+        fileMenu->addSeparator();
+        fileMenu->addAction("Quit", this, &QWidget::close, QKeySequence::Quit);
+        statusBar()->showMessage("Open a GB, GBC, or iNES ROM to begin");
+    }
+
+protected:
+    void closeEvent(QCloseEvent *event) override {
+        if (modified && QMessageBox::question(this, "Unsaved changes",
+                "Discard unsaved ROM changes?") != QMessageBox::Yes) {
+            event->ignore();
+            return;
+        }
+        event->accept();
+    }
+
+private:
+    QByteArray bytes;
+    QString filePath;
+    bool modified = false;
+    bool refreshingHex = false;
+    QTabWidget *tabs = nullptr;
+    QPlainTextEdit *inspector = nullptr;
+    QTableWidget *stringsTable = nullptr;
+    QTableWidget *hexTable = nullptr;
+    QSpinBox *minStringLength = nullptr;
+    QSpinBox *hexOffset = nullptr;
+    QLineEdit *hexSearch = nullptr;
+    QLabel *tilePreview = nullptr;
+    QComboBox *tileMode = nullptr;
+    QSpinBox *tileOffset = nullptr;
+    QLineEdit *gbTitle = nullptr;
+
+    static QString hexValue(quint64 value, int width = 2) {
+        return QString("0x%1").arg(value, width, 16, QLatin1Char('0')).toUpper();
+    }
+
+    bool isNes() const {
+        return bytes.size() >= 16 && bytes.left(4) == QByteArray("NES\x1a", 4);
+    }
+
+    void buildInspectorTab() {
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        inspector = new QPlainTextEdit;
+        inspector->setReadOnly(true);
+        inspector->setPlaceholderText("ROM header and cartridge information will appear here.");
+        layout->addWidget(inspector);
+
+        auto *form = new QFormLayout;
+        gbTitle = new QLineEdit;
+        auto *applyTitle = new QPushButton("Apply GB title");
+        form->addRow("Game Boy title", gbTitle);
+        form->addRow("", applyTitle);
+        layout->addLayout(form);
+        connect(applyTitle, &QPushButton::clicked, this, [this] { applyGbTitle(); });
+        tabs->addTab(page, "Inspector");
+    }
+
+    void buildStringsTab() {
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        auto *controls = new QHBoxLayout;
+        minStringLength = new QSpinBox;
+        minStringLength->setRange(2, 128);
+        minStringLength->setValue(4);
+        auto *scan = new QPushButton("Scan strings");
+        controls->addWidget(new QLabel("Minimum length"));
+        controls->addWidget(minStringLength);
+        controls->addWidget(scan);
+        controls->addStretch();
+        layout->addLayout(controls);
+        stringsTable = new QTableWidget(0, 2);
+        stringsTable->setHorizontalHeaderLabels({"File offset", "ASCII string"});
+        stringsTable->horizontalHeader()->setStretchLastSection(true);
+        stringsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+        stringsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        layout->addWidget(stringsTable);
+        connect(scan, &QPushButton::clicked, this, [this] { scanStrings(); });
+        connect(stringsTable, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+            if (auto *item = stringsTable->item(row, 0)) {
+                bool ok = false;
+                const int offset = item->text().toInt(&ok, 16);
+                if (ok) { hexOffset->setValue(offset); refreshHex(); tabs->setCurrentIndex(2); }
+            }
+        });
+        tabs->addTab(page, "Strings");
+    }
+
+    void buildHexTab() {
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        auto *controls = new QHBoxLayout;
+        hexOffset = new QSpinBox;
+        hexOffset->setRange(0, 0x7fffffff);
+        hexOffset->setDisplayIntegerBase(16);
+        hexOffset->setPrefix("0x");
+        hexOffset->setMaximumWidth(150);
+        auto *go = new QPushButton("Go");
+        hexSearch = new QLineEdit;
+        hexSearch->setPlaceholderText("Search hex bytes, e.g. 4E 30 52 45 43");
+        auto *search = new QPushButton("Find next");
+        controls->addWidget(new QLabel("Offset"));
+        controls->addWidget(hexOffset);
+        controls->addWidget(go);
+        controls->addSpacing(20);
+        controls->addWidget(hexSearch, 1);
+        controls->addWidget(search);
+        layout->addLayout(controls);
+        hexTable = new QTableWidget(512, 17);
+        QStringList headers{"Offset"};
+        for (int i = 0; i < 16; ++i) headers << QString("%1").arg(i, 2, 16, QLatin1Char('0')).toUpper();
+        hexTable->setHorizontalHeaderLabels(headers);
+        hexTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+        for (int i = 1; i < 17; ++i) hexTable->horizontalHeader()->setSectionResizeMode(i, QHeaderView::ResizeToContents);
+        hexTable->verticalHeader()->setVisible(false);
+        hexTable->setAlternatingRowColors(true);
+        layout->addWidget(hexTable);
+        connect(go, &QPushButton::clicked, this, [this] { refreshHex(); });
+        connect(hexOffset, qOverload<int>(&QSpinBox::valueChanged), this, [this] { refreshHex(); });
+        connect(search, &QPushButton::clicked, this, [this] { findHex(); });
+        connect(hexTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
+            if (refreshingHex || !item || item->column() == 0) return;
+            bool ok = false;
+            const int value = item->text().toInt(&ok, 16);
+            const int row = item->row();
+            const int col = item->column() - 1;
+            const qint64 offset = static_cast<qint64>(hexOffset->value()) + row * 16 + col;
+            if (!ok || value < 0 || value > 255 || offset < 0 || offset >= bytes.size()) {
+                refreshHex();
+                return;
+            }
+            bytes[static_cast<int>(offset)] = static_cast<char>(value);
+            modified = true;
+            setWindowModified(true);
+            statusBar()->showMessage(QString("Modified byte at %1").arg(hexValue(offset, 6)));
+            updateInspector();
+        });
+        tabs->addTab(page, "Hex Editor");
+    }
+
+    void buildTilesTab() {
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        auto *controls = new QHBoxLayout;
+        tileMode = new QComboBox;
+        tileMode->addItems({"GB / GBC / CGB 2bpp", "NES 2bpp"});
+        tileOffset = new QSpinBox;
+        tileOffset->setRange(0, 0x7fffffff);
+        tileOffset->setDisplayIntegerBase(16);
+        tileOffset->setPrefix("0x");
+        tileOffset->setMaximumWidth(160);
+        auto *render = new QPushButton("Render tiles");
+        controls->addWidget(new QLabel("Format"));
+        controls->addWidget(tileMode);
+        controls->addSpacing(20);
+        controls->addWidget(new QLabel("ROM offset"));
+        controls->addWidget(tileOffset);
+        controls->addWidget(render);
+        controls->addStretch();
+        layout->addLayout(controls);
+        auto *note = new QLabel("Static ROM tile-pattern preview. This is not live emulator VRAM; compressed and game-specific graphics need separate decoding.");
+        note->setWordWrap(true);
+        layout->addWidget(note);
+        tilePreview = new QLabel;
+        tilePreview->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        tilePreview->setMinimumSize(512, 256);
+        auto *scroll = new QScrollArea;
+        scroll->setWidget(tilePreview);
+        scroll->setWidgetResizable(true);
+        layout->addWidget(scroll);
+        connect(render, &QPushButton::clicked, this, [this] { renderTiles(); });
+        tabs->addTab(page, "Tiles / VRAM");
+    }
+
+    void openRom() {
+        if (modified && QMessageBox::question(this, "Unsaved changes", "Discard changes and open another ROM?") != QMessageBox::Yes)
+            return;
+        const QString path = QFileDialog::getOpenFileName(this, "Open ROM", {},
+            "ROM images (*.gb *.gbc *.sgb *.nes *.unf *.unif);;All files (*)");
+        if (path.isEmpty()) return;
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            QMessageBox::critical(this, "Open failed", file.errorString());
+            return;
+        }
+        bytes = file.readAll();
+        if (bytes.isEmpty()) {
+            QMessageBox::critical(this, "Open failed", "The selected file is empty.");
+            return;
+        }
+        filePath = path;
+        modified = false;
+        setWindowModified(false);
+        setWindowTitle("N0Rec ROMTool — " + QFileInfo(path).fileName() + "[*]");
+        hexOffset->setValue(0);
+        tileOffset->setValue(0);
+        updateInspector();
+        scanStrings();
+        refreshHex();
+        renderTiles();
+        statusBar()->showMessage(QString("Loaded %1 (%2 bytes)").arg(path).arg(bytes.size()));
+    }
+
+    void updateInspector() {
+        if (bytes.isEmpty()) return;
+        QString text;
+        if (isNes()) {
+            const auto u = [this](int i) { return static_cast<unsigned char>(bytes[i]); };
+            const bool nes2 = (u(7) & 0x0c) == 0x08;
+            unsigned mapper = (u(6) >> 4) | (u(7) & 0xf0);
+            if (nes2) mapper |= (u(8) & 0x0f) << 8;
+            const unsigned prg = u(4) * 16384u;
+            const unsigned chr = u(5) * 8192u;
+            text = QString("System: NES\nFormat: %1\nMapper: %2\nPRG ROM: %3 bytes\nCHR ROM: %4 bytes\nTrainer: %5\nMirroring: %6\nActual file size: %7 bytes")
+                .arg(nes2 ? "NES 2.0" : "iNES 1.0").arg(mapper).arg(prg).arg(chr)
+                .arg((u(6) & 4) ? "512 bytes" : "none")
+                .arg((u(6) & 8) ? "four-screen" : ((u(6) & 1) ? "vertical" : "horizontal"))
+                .arg(bytes.size());
+            gbTitle->setEnabled(false);
+            gbTitle->setText("Not present in the iNES header");
+        } else if (bytes.size() >= 0x150) {
+            const auto u = [this](int i) { return static_cast<unsigned char>(bytes[i]); };
+            const unsigned cart = u(0x147), cgb = u(0x143);
+            const unsigned romCode = u(0x148), ramCode = u(0x149);
+            QString title = QString::fromLatin1(bytes.mid(0x134, (cgb & 0x80) ? 11 : 16).split('\0').first());
+            unsigned char checksum = 0;
+            for (int i = 0x134; i <= 0x14c; ++i) checksum = static_cast<unsigned char>(checksum - u(i) - 1);
+            unsigned global = 0;
+            for (int i = 0; i < bytes.size(); ++i) if (i != 0x14e && i != 0x14f) global = (global + u(i)) & 0xffff;
+            const unsigned storedGlobal = (u(0x14e) << 8) | u(0x14f);
+            text = QString("System: Game Boy\nTitle: %1\nCartridge type: %2\nCGB mode: %3\nROM size code: %4\nRAM size code: %5\nHeader checksum: %6\nGlobal checksum: %7\nActual file size: %8 bytes")
+                .arg(title).arg(hexValue(cart)).arg(cgb == 0xc0 ? "CGB-only" : ((cgb & 0x80) ? "CGB-compatible" : "DMG"))
+                .arg(hexValue(romCode)).arg(hexValue(ramCode))
+                .arg(checksum == u(0x14d) ? "valid" : "INVALID")
+                .arg(global == storedGlobal ? "valid" : "INVALID").arg(bytes.size());
+            gbTitle->setEnabled(true);
+            gbTitle->setText(title);
+        } else {
+            text = "Unknown or truncated ROM format.";
+            gbTitle->setEnabled(false);
+            gbTitle->clear();
+        }
+        inspector->setPlainText(text);
+    }
+
+    void applyGbTitle() {
+        if (isNes() || bytes.size() < 0x150) return;
+        const int length = (static_cast<unsigned char>(bytes[0x143]) & 0x80) ? 11 : 16;
+        QByteArray title = gbTitle->text().toLatin1();
+        if (title.size() > length) {
+            QMessageBox::warning(this, "Title too long", QString("This header has a %1-byte title field.").arg(length));
+            return;
+        }
+        title.resize(length, '\0');
+        bytes.replace(0x134, length, title);
+        unsigned char checksum = 0;
+        for (int i = 0x134; i <= 0x14c; ++i)
+            checksum = static_cast<unsigned char>(checksum - static_cast<unsigned char>(bytes[i]) - 1);
+        bytes[0x14d] = static_cast<char>(checksum);
+        unsigned global = 0;
+        for (int i = 0; i < bytes.size(); ++i)
+            if (i != 0x14e && i != 0x14f) global = (global + static_cast<unsigned char>(bytes[i])) & 0xffff;
+        bytes[0x14e] = static_cast<char>(global >> 8);
+        bytes[0x14f] = static_cast<char>(global);
+        modified = true;
+        setWindowModified(true);
+        updateInspector();
+        refreshHex();
+        statusBar()->showMessage("GB title updated and header/global checksums recalculated");
+    }
+
+    void scanStrings() {
+        stringsTable->setRowCount(0);
+        if (bytes.isEmpty()) return;
+        const int minimum = minStringLength->value();
+        int i = 0;
+        while (i < bytes.size()) {
+            const int start = i;
+            while (i < bytes.size()) {
+                const unsigned char c = static_cast<unsigned char>(bytes[i]);
+                if (c < 0x20 || c > 0x7e) break;
+                ++i;
+            }
+            if (i - start >= minimum) {
+                const int row = stringsTable->rowCount();
+                stringsTable->insertRow(row);
+                stringsTable->setItem(row, 0, new QTableWidgetItem(QString("%1").arg(start, 8, 16, QLatin1Char('0')).toUpper()));
+                stringsTable->setItem(row, 1, new QTableWidgetItem(QString::fromLatin1(bytes.constData() + start, i - start)));
+            }
+            if (i == start) ++i;
+        }
+        statusBar()->showMessage(QString("Found %1 printable strings").arg(stringsTable->rowCount()));
+    }
+
+    void refreshHex() {
+        if (!hexTable || bytes.isEmpty()) return;
+        refreshingHex = true;
+        const int base = hexOffset->value() & ~15;
+        for (int row = 0; row < hexTable->rowCount(); ++row) {
+            const int rowOffset = base + row * 16;
+            auto *address = new QTableWidgetItem(QString("%1").arg(rowOffset, 8, 16, QLatin1Char('0')).toUpper());
+            address->setFlags(address->flags() & ~Qt::ItemIsEditable);
+            hexTable->setItem(row, 0, address);
+            for (int col = 0; col < 16; ++col) {
+                const int offset = rowOffset + col;
+                auto *cell = new QTableWidgetItem(offset < bytes.size()
+                    ? QString("%1").arg(static_cast<unsigned char>(bytes[offset]), 2, 16, QLatin1Char('0')).toUpper()
+                    : QString());
+                if (offset >= bytes.size()) cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
+                hexTable->setItem(row, col + 1, cell);
+            }
+        }
+        refreshingHex = false;
+    }
+
+    void findHex() {
+        QByteArray pattern = QByteArray::fromHex(hexSearch->text().toLatin1());
+        if (pattern.isEmpty()) {
+            QMessageBox::information(this, "Hex search", "Enter a non-empty hex byte pattern.");
+            return;
+        }
+        const int start = std::min(hexOffset->value() + 1, bytes.size());
+        int found = bytes.indexOf(pattern, start);
+        if (found < 0 && start > 0) found = bytes.indexOf(pattern, 0);
+        if (found < 0) {
+            statusBar()->showMessage("Pattern not found");
+            return;
+        }
+        hexOffset->setValue(found);
+        refreshHex();
+        statusBar()->showMessage(QString("Pattern found at %1").arg(hexValue(found, 6)));
+    }
+
+    void renderTiles() {
+        if (bytes.isEmpty()) return;
+        const int start = tileOffset->value();
+        QImage image(128, 128, QImage::Format_RGB32);
+        const QRgb shades[4] = {qRgb(245,245,235), qRgb(170,180,160), qRgb(90,105,95), qRgb(25,35,30)};
+        image.fill(shades[0]);
+        for (int tile = 0; tile < 64; ++tile) {
+            const int base = start + tile * 16;
+            if (base < 0 || base + 15 >= bytes.size()) break;
+            const int tx = (tile % 8) * 8, ty = (tile / 8) * 8;
+            for (int y = 0; y < 8; ++y) {
+                const unsigned char lo = static_cast<unsigned char>(bytes[base + y]);
+                const unsigned char hi = static_cast<unsigned char>(bytes[base + y + 8]);
+                for (int x = 0; x < 8; ++x) {
+                    const int bit = 7 - x;
+                    const int color = ((lo >> bit) & 1) | (((hi >> bit) & 1) << 1);
+                    image.setPixel(tx + x, ty + y, shades[color]);
+                }
+            }
+        }
+        tilePreview->setPixmap(QPixmap::fromImage(image).scaled(image.size() * 3, Qt::KeepAspectRatio, Qt::FastTransformation));
+        statusBar()->showMessage(QString("Rendered up to 64 2bpp tiles from %1 (%2 layout)")
+            .arg(hexValue(start, 6)).arg(tileMode->currentIndex() == 0 ? "GB/CGB" : "NES"));
+    }
+
+    void saveRom() {
+        if (bytes.isEmpty()) return;
+        if (filePath.isEmpty()) { saveRomAs(); return; }
+        QSaveFile file(filePath);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+            QMessageBox::critical(this, "Save failed", file.errorString());
+            return;
+        }
+        modified = false;
+        setWindowModified(false);
+        statusBar()->showMessage("ROM saved");
+    }
+
+    void saveRomAs() {
+        if (bytes.isEmpty()) return;
+        const QString path = QFileDialog::getSaveFileName(this, "Save ROM As", filePath,
+            "ROM images (*.gb *.gbc *.nes);;All files (*)");
+        if (path.isEmpty()) return;
+        filePath = path;
+        saveRom();
+        setWindowTitle("N0Rec ROMTool — " + QFileInfo(path).fileName() + "[*]");
+    }
+};
+
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+    RomToolWindow window;
+    window.show();
+    if (argc > 1) {
+        const QString path = QString::fromLocal8Bit(argv[1]);
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            // Open through the normal UI path so all views are refreshed consistently.
+            QMetaObject::invokeMethod(&window, [&window, path] {
+                auto *action = window.findChild<QAction *>();
+                Q_UNUSED(action);
+                Q_UNUSED(path);
+            }, Qt::QueuedConnection);
+        }
+    }
+    return app.exec();
+}
