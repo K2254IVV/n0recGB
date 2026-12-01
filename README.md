@@ -120,7 +120,7 @@ embedded ROM.
   and JSON CFG export are implemented.
 - NES: no native C project generation through \`n0rec-build\` yet.
 - Humanized C: structured control-flow reconstruction is not implemented.
-- Runtime-guided multi-run discovery: not integrated into this baseline branch.
+- Runtime-guided multi-run discovery: interpreter-only runs collect executed addresses and observed edges; the current implementation uses nine fixed controller patterns and is not exhaustive.
 - ROMTool: the CLI inspector/IPS tool and optional Qt6 GUI are implemented; live VRAM and game-specific resource decoding are not.
 - Real-game compatibility has not been established by the current CI workflow.
   CI builds the compiler and optional Qt6 ROMTool, tests the IR and ROMTool CLI,
