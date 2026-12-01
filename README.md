@@ -44,8 +44,9 @@ Use `--target gb` for DMG mode or `--target gbc` for Game Boy Color mode. The RO
 
 The current GB generator supports:
 - `--style humanized`: alias for DRAGON1633 function-oriented output.
+- `--style macroc`: alias for the low-level flat C output, which keeps the instruction-oriented control flow.
 - `--style functions`: routine-oriented C output with function boundaries and labels.
-- `--style flat`: a flat C state-machine representation.
+- `--style flat`: the legacy flat C state-machine representation.
 - `--humanizer dragon1633`: conservative hardware-aware naming for SM83 routines.
 - `--humanizer none`: disable inferred routine names.
 - `--names names.txt`: user-provided symbols; user names take precedence over inferred names.
