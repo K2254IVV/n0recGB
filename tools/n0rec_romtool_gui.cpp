@@ -174,7 +174,8 @@ private:
             const int value = item->text().toInt(&ok, 16);
             const int row = item->row();
             const int col = item->column() - 1;
-            const qint64 offset = static_cast<qint64>(hexOffset->value()) + row * 16 + col;
+            const qint64 base = static_cast<qint64>(hexOffset->value() & ~15);
+            const qint64 offset = base + row * 16 + col;
             if (!ok || value < 0 || value > 255 || offset < 0 || offset >= bytes.size()) {
                 refreshHex();
                 return;
