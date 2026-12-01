@@ -917,8 +917,14 @@ static string emit_c_humanized(const Rom &rom, const N0RecProgram &ir,
         if (self_loop) {
             w("            while (1) {");
             w(F("                CHK_IRQ(0x%04X);", block.address));
-            for (size_t i = 0; i + 1 < instructions.size(); ++i)
-                emit_instruction_body(*instructions[i]);
+            for (size_t i = 0; i + 1 < instructions.size(); ++i) {
+                const Ins &instruction = *instructions[i];
+                emit_instruction_body(instruction);
+                if (instruction.addr >= 0x4000 && instruction.addr < 0x8000)
+                    w(F("                if (rom_bank != %u) { pc = 0x%04X; goto dispatch; }",
+                        instruction.bank,
+                        (unsigned)((instruction.addr + instruction.d.len) & 0xFFFF)));
+            }
             w(F("                TRACE(0x%04X); TICK(%d);",
                 last.addr, last.d.cyc));
             if (!last_flow.cond.empty()) {
@@ -941,6 +947,10 @@ static string emit_c_humanized(const Rom &rom, const N0RecProgram &ir,
                 const bool is_last = i + 1 == instructions.size();
                 if (!is_last) {
                     emit_instruction_body(instruction);
+                    if (instruction.addr >= 0x4000 && instruction.addr < 0x8000)
+                        w(F("            if (rom_bank != %u) { pc = 0x%04X; goto dispatch; }",
+                            instruction.bank,
+                            (unsigned)((instruction.addr + instruction.d.len) & 0xFFFF)));
                     continue;
                 }
 
