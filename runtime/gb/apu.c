@@ -100,7 +100,7 @@ static void frame_step(void) {
 void apu_frame_tick(void) { if (power) frame_step(); }
 
 static int sq_out(const Sq *c) {
-    if (!c->on || !c->dac) return -1; /* -1 = DAC выключен */
+    if (!c->on || !c->dac) return -1; /* -1 = DAC disabled. */
     return ((DUTY[c->duty] >> (7 - c->pos)) & 1) ? c->vol : 0;
 }
 

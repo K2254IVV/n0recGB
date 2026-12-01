@@ -705,13 +705,13 @@ static string emit_c_functions(const Rom &rom, const std::map<uint32_t, Ins> &in
                      "; format: [bank:]address name (RGBDS .sym is also supported)\n";
         for (uint32_t r : roots) {
             const Ins &i = ins.at(r);
-            *names_tpl += F("%02X:%04X %s  ; %d инстр.\n", i.bank, i.addr, fn_name(nm, i.bank, i.addr).c_str(), (int)nodes[r].size());
+            *names_tpl += F("%02X:%04X %s  ; %d instructions\n", i.bank, i.addr, fn_name(nm, i.bank, i.addr).c_str(), (int)nodes[r].size());
         }
     }
     for (uint32_t r : roots) {
         const Ins &ri = ins.at(r);
         auto &ns = nodes[r];
-        w(F("/* ---- %s  (%02X:%04X, %d инстр.) ---- */", fn_name(nm, ri.bank, ri.addr).c_str(), ri.bank, ri.addr, (int)ns.size()));
+        w(F("/* ---- %s  (%02X:%04X, %d instructions) ---- */", fn_name(nm, ri.bank, ri.addr).c_str(), ri.bank, ri.addr, (int)ns.size()));
         w(F("static uint32_t %s(uint32_t pc) {", fn_name(nm, ri.bank, ri.addr).c_str()));
         if (entries[r].size() > 1) {
             w("    switch (pc) {");

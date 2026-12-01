@@ -211,7 +211,7 @@ void gb_config_load(const char *dir) {
     snprintf(gb_cfg.aspect, sizeof gb_cfg.aspect, "%.15s", get("Video", "Aspect", geti("Video", "IntegerScale", 1) ? "integer" : "fit"));
     gb_cfg.sprite_limit = geti("Video", "SpriteLimit", 0);
     gb_cfg.speed = geti("Emulation", "Speed", 100);
-    if (gb_cfg.speed < 0) gb_cfg.speed = 100; else if (gb_cfg.speed > 0 && gb_cfg.speed < 10) gb_cfg.speed = 10; /* 0 = без ограничения */
+    if (gb_cfg.speed < 0) gb_cfg.speed = 100; else if (gb_cfg.speed > 0 && gb_cfg.speed < 10) gb_cfg.speed = 10; /* 0 = unlimited. */
     gb_cfg.ff_speed = geti("Emulation", "FastForwardSpeed", 0);
     gb_cfg.frameskip_auto = !strcasecmp(get("Emulation", "FrameSkip", "auto"), "auto");
     gb_cfg.color_correct = geti("Emulation", "ColorCorrection", 1);

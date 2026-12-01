@@ -283,7 +283,7 @@ static void platform_init(void) {
     win = SDL_CreateWindow(GEN_ROM_TITLE, lw * ws, 144 * ws, wf);
     if (!win) { fprintf(stderr, "window: %s\n", SDL_GetError()); exit(1); }
     ren = SDL_CreateRenderer(win, NULL);
-    SDL_SetRenderVSync(ren, 0); /* темп держим сами; vsync на 60 Гц дёргал бы 59.73 */
+    SDL_SetRenderVSync(ren, 0); /* Frame pacing is handled manually; 60 Hz vsync would stutter at 59.73 Hz. */
     apply_aspect();
     int f = gb_present_factor();
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 160 * f, 144 * f);
