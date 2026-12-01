@@ -73,7 +73,7 @@ GB and NES use different CPU architectures and memory maps, but should follow th
 
 Dynamic execution is evidence for discovery, not proof of complete coverage. CFG output must distinguish statically known edges, runtime-observed edges, and unresolved indirect targets.
 
-The intended common CLI is:
+The full target syntax is planned to remain consistent:
 
 ```sh
 n0rec-build --target gb  -o game --style humanized --embed-rom game.gb
@@ -81,7 +81,7 @@ n0rec-build --target gbc -o game --style humanized --embed-rom game.gbc
 n0rec-build --target nes -o game --style humanized --embed-rom game.nes
 ```
 
-The target selects the CPU backend. Shared stages and option names should remain consistent, while CPU decoding, bank mapping, vectors, hardware-register semantics, and runtime integration remain target-specific.
+The GB/GBC commands work now. The NES command is a design target only and is rejected until the NES static C backend exists. The target selects the CPU backend; shared stages and option names should remain consistent, while CPU decoding, bank mapping, vectors, hardware-register semantics, and runtime integration remain target-specific.
 
 ## Output styles and humanizers
 
