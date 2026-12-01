@@ -22,19 +22,20 @@ cmake --build build --parallel
 ```
 
 The current executables are:
-- `build/n0rec-gb` — Game Boy / Game Boy Color analyzer and C source generator.
+- `build/n0rec-build` — unified build CLI (currently GB/GBC C generation).
+- `build/n0rec-gb` — legacy GB/GBC analyzer and C source generator alias.
 - `build/n0rec-nes` — NES 6502 analyzer, CFG exporter, and runtime-guided path tracer.
 - `build/n0rec-nes-runtime` — the NES runtime's headless frame runner.
 - `build/n0rec-romtool` — command-line ROM inspection and patch utility.
 - `build/n0rec-romtool-gui` — Qt 6 ROM editor and inspection frontend.
 - `build/n0rec-test-fixtures` — creates synthetic GB and NES images for tests.
 
-The unified `n0rec-build --target gb|gbc|nes` interface is the intended public CLI. It is not yet implemented for all targets; do not treat it as available until this README and the build targets are updated together.
+The unified `n0rec-build` command is available for GB/GBC. The NES target is intentionally rejected until MASTER844 can emit native C; use `n0rec-nes` for current NES analysis and CFG export.
 
 ## Current GB build
 
 ```sh
-build/n0rec-gb game.gb -o out --target gb --style functions --cfg out/cfg.dot
+build/n0rec-build --target gb -o out --style humanized --cfg out/cfg.dot game.gb
 cmake -S out -B out/build
 cmake --build out/build --parallel
 ```
@@ -42,6 +43,7 @@ cmake --build out/build --parallel
 Use `--target gb` for DMG mode or `--target gbc` for Game Boy Color mode. The ROM must be supplied by the user.
 
 The current GB generator supports:
+- `--style humanized`: alias for DRAGON1633 function-oriented output.
 - `--style functions`: routine-oriented C output with function boundaries and labels.
 - `--style flat`: a flat C state-machine representation.
 - `--humanizer dragon1633`: conservative hardware-aware naming for SM83 routines.
