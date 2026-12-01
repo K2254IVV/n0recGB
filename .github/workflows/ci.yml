@@ -27,9 +27,14 @@ jobs:
           trap 'rm -rf "$temp_dir"' EXIT
           dd if=/dev/zero of="$temp_dir/smoke.gb" bs=32768 count=1 status=none
           printf 'N0REC' | dd of="$temp_dir/smoke.gb" bs=1 seek=308 conv=notrunc status=none
-          printf '\x18\xfe' | dd of="$temp_dir/smoke.gb" bs=1 seek=256 conv=notrunc status=none
+          printf '\x20\x02\x18\xfe\x18\xfe' | dd of="$temp_dir/smoke.gb" bs=1 seek=256 conv=notrunc status=none
           build/n0rec-build --target gb -o "$temp_dir/game" --dump-cfg "$temp_dir/cfg.json" "$temp_dir/smoke.gb"
           test -s "$temp_dir/cfg.json"
+          grep -q '"condition": 1' "$temp_dir/cfg.json"
+          grep -q '"condition": 2' "$temp_dir/cfg.json"
+          build/n0rec-build --target gb --style macroC -o "$temp_dir/game-macroc" "$temp_dir/smoke.gb"
+          cmake -S "$temp_dir/game-macroc" -B "$temp_dir/game-macroc/build" -DN0REC_FRONTEND=headless
+          cmake --build "$temp_dir/game-macroc/build" --parallel 2
           cmake -S "$temp_dir/game" -B "$temp_dir/game/build" -DN0REC_FRONTEND=headless
           cmake --build "$temp_dir/game/build" --parallel 2
           "$temp_dir/game/build/game" --frames 1 "$temp_dir/smoke.gb"
