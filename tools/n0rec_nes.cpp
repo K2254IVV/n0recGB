@@ -296,35 +296,119 @@ int main(int argc, char **argv) {
                  << instruction.d.name << " " << operand(prg, instruction.pc, instruction.d) << "\n";
     }
 
-    std::ostringstream dot;
-    dot << "digraph MASTER844 {\n  graph [rankdir=TB];\n  node [shape=box,fontname=monospace];\n";
+    struct BasicBlock {
+        uint16_t start = 0;
+        std::vector<uint16_t> pcs;
+    };
+    std::set<uint16_t> leaders;
+    for (uint16_t root : roots) if (instructions.count(root)) leaders.insert(root);
     for (const auto &entry : instructions) {
         const Ins &instruction = entry.second;
-        dot << "  n" << std::hex << instruction.pc << " [label=\"" << instruction.d.name << " $" << instruction.pc << "\"];\n";
-        if (instruction.has_target && instructions.count(instruction.target)) {
-            const bool observed = trace.edges.count({instruction.pc, instruction.target}) != 0;
-            dot << "  n" << instruction.pc << " -> n" << instruction.target
-                << " [label=\"" << instruction.d.flow << (observed ? " / observed" : "") << "\"];\n";
-        }
+        if (instruction.has_target && instructions.count(instruction.target)) leaders.insert(instruction.target);
         const uint16_t next = static_cast<uint16_t>(instruction.pc + instruction.d.len);
-        if (std::strcmp(instruction.d.flow, "ret") && std::strcmp(instruction.d.flow, "jmp") &&
-            std::strcmp(instruction.d.flow, "jmp-indirect") && instructions.count(next)) {
-            const bool observed = trace.edges.count({instruction.pc, next}) != 0;
-            dot << "  n" << instruction.pc << " -> n" << next
-                << (observed ? " [label=\"observed fallthrough\"]" : "") << ";\n";
+        if ((!std::strcmp(instruction.d.flow, "branch") ||
+             !std::strcmp(instruction.d.flow, "call") ||
+             !std::strcmp(instruction.d.flow, "ret") ||
+             !std::strcmp(instruction.d.flow, "jmp") ||
+             !std::strcmp(instruction.d.flow, "jmp-indirect")) && instructions.count(next))
+            leaders.insert(next);
+    }
+
+    std::vector<BasicBlock> blocks;
+    std::map<uint16_t, int> block_of;
+    std::set<uint16_t> assigned;
+    for (const auto &entry : instructions) {
+        const uint16_t start_pc = entry.first;
+        if (assigned.count(start_pc)) continue;
+        BasicBlock block;
+        block.start = start_pc;
+        uint16_t pc = start_pc;
+        while (instructions.count(pc) && !assigned.count(pc)) {
+            if (!block.pcs.empty() && leaders.count(pc)) break;
+            block.pcs.push_back(pc);
+            assigned.insert(pc);
+            const Ins &instruction = instructions.at(pc);
+            const bool terminator = !std::strcmp(instruction.d.flow, "branch") ||
+                !std::strcmp(instruction.d.flow, "call") ||
+                !std::strcmp(instruction.d.flow, "ret") ||
+                !std::strcmp(instruction.d.flow, "jmp") ||
+                !std::strcmp(instruction.d.flow, "jmp-indirect");
+            if (terminator) break;
+            const uint16_t next = static_cast<uint16_t>(pc + instruction.d.len);
+            if (leaders.count(next)) break;
+            pc = next;
+        }
+        const int id = static_cast<int>(blocks.size());
+        for (uint16_t address : block.pcs) block_of[address] = id;
+        blocks.push_back(std::move(block));
+    }
+
+    std::set<std::pair<int, int>> observed_block_edges;
+    for (const auto &edge : trace.edges) {
+        const auto from = block_of.find(edge.first);
+        const auto to = block_of.find(edge.second);
+        if (from != block_of.end() && to != block_of.end() && from->second != to->second)
+            observed_block_edges.insert({from->second, to->second});
+    }
+
+    std::ostringstream dot;
+    dot << "digraph MASTER844 {\\n  graph [rankdir=TB];\\n  node [shape=box,fontname=monospace];\\n";
+    for (size_t id = 0; id < blocks.size(); ++id) {
+        const BasicBlock &block = blocks[id];
+        dot << "  b" << id << " [label=\\\"";
+        const auto name = names.find(block.start);
+        if (name != names.end()) dot << name->second << "\\\\n";
+        dot << "block $" << std::hex << block.start;
+        for (uint16_t pc : block.pcs) {
+            const Ins &instruction = instructions.at(pc);
+            dot << "\\\\n$" << std::hex << pc << "  " << instruction.d.name
+                << " " << operand(prg, pc, instruction.d);
+        }
+        dot << "\\\"];\\n";
+    }
+
+    std::set<std::pair<int, int>> emitted_edges;
+    auto add_edge = [&](int from, int to, const string &label, const char *style) {
+        if (from == to && label.empty()) return;
+        const std::pair<int, int> key = {from, to};
+        if (!emitted_edges.insert(key).second) return;
+        const bool observed = observed_block_edges.count(key) != 0;
+        dot << "  b" << from << " -> b" << to << " [style=" << style
+            << ",label=\\\"" << label << (observed ? " / observed" : "") << "\\\"];\\n";
+    };
+
+    for (size_t id = 0; id < blocks.size(); ++id) {
+        const BasicBlock &block = blocks[id];
+        if (block.pcs.empty()) continue;
+        const Ins &last = instructions.at(block.pcs.back());
+        const uint16_t next = static_cast<uint16_t>(last.pc + last.d.len);
+        const auto next_block = block_of.find(next);
+        if (!std::strcmp(last.d.flow, "branch")) {
+            const auto target = block_of.find(last.target);
+            if (last.has_target && target != block_of.end())
+                add_edge(static_cast<int>(id), target->second, string(last.d.name) + " taken", "solid");
+            if (next_block != block_of.end())
+                add_edge(static_cast<int>(id), next_block->second, string(last.d.name) + " not taken", "solid");
+        } else if (!std::strcmp(last.d.flow, "call")) {
+            const auto target = block_of.find(last.target);
+            if (last.has_target && target != block_of.end())
+                add_edge(static_cast<int>(id), target->second, "call", "dashed");
+            if (next_block != block_of.end())
+                add_edge(static_cast<int>(id), next_block->second, "return site", "solid");
+        } else if (!std::strcmp(last.d.flow, "jmp")) {
+            const auto target = block_of.find(last.target);
+            if (last.has_target && target != block_of.end())
+                add_edge(static_cast<int>(id), target->second, "jump", "solid");
+        } else if (std::strcmp(last.d.flow, "ret") && std::strcmp(last.d.flow, "jmp-indirect")) {
+            if (next_block != block_of.end())
+                add_edge(static_cast<int>(id), next_block->second, "next", "solid");
         }
     }
-    for (const auto &edge : trace.edges) {
-        if (!instructions.count(edge.first) || !instructions.count(edge.second)) continue;
-        const Ins &from = instructions.at(edge.first);
-        const uint16_t next = static_cast<uint16_t>(from.pc + from.d.len);
-        const bool known = (from.has_target && from.target == edge.second) ||
-            (std::strcmp(from.d.flow, "ret") && std::strcmp(from.d.flow, "jmp") &&
-             std::strcmp(from.d.flow, "jmp-indirect") && next == edge.second);
-        if (!known) dot << "  n" << std::hex << edge.first << " -> n" << edge.second
-                        << " [style=dotted,label=\"runtime observed\"];\n";
+
+    for (const auto &edge : observed_block_edges) {
+        if (!emitted_edges.count(edge)) add_edge(edge.first, edge.second, "runtime observed", "dotted");
     }
-    dot << "}\n";
+    dot << "}\\n";
 
     if (!asm_path.empty()) { std::ofstream out(asm_path); out << assembly.str(); }
     if (!cfg_path.empty()) { std::ofstream out(cfg_path); out << dot.str(); }
