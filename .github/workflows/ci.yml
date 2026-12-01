@@ -38,6 +38,11 @@ jobs:
           test -x /tmp/n0rec-qt-build/game
           test -x /tmp/n0rec-qt-build/game-runtime
 
+          set -o pipefail
+          build/n0rec-build --target gb -o /tmp/n0rec-autotrace --autotrace --trace-frames 1 /tmp/n0rec-fixture.gb 2>&1 | tee /tmp/n0rec-autotrace.log
+          grep -q 'Auto-trace:' /tmp/n0rec-autotrace.log
+          grep -q 'L00_0150' /tmp/n0rec-autotrace/game_gen.c
+
           build/n0rec-build --target gb -o /tmp/n0rec-macroc --style macroc /tmp/n0rec-fixture.gb
           cmake -S /tmp/n0rec-macroc -B /tmp/n0rec-macroc-build -DN0REC_FRONTEND=headless -DN0REC_BUILD_LAUNCHER=OFF
           cmake --build /tmp/n0rec-macroc-build --parallel 2
