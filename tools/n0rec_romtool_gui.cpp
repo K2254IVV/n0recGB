@@ -262,11 +262,23 @@ private:
             const auto u = [this](int i) { return static_cast<unsigned char>(bytes[i]); };
             const bool nes2 = (u(7) & 0x0c) == 0x08;
             unsigned mapper = (u(6) >> 4) | (u(7) & 0xf0);
-            if (nes2) mapper |= (u(8) & 0x0f) << 8;
-            const unsigned prg = u(4) * 16384u;
-            const unsigned chr = u(5) * 8192u;
-            text = QString("System: NES\nFormat: %1\nMapper: %2\nPRG ROM: %3 bytes\nCHR ROM: %4 bytes\nTrainer: %5\nMirroring: %6\nActual file size: %7 bytes")
-                .arg(nes2 ? "NES 2.0" : "iNES 1.0").arg(mapper).arg(prg).arg(chr)
+            unsigned submapper = 0;
+            quint64 prg = static_cast<quint64>(u(4)) * 16384u;
+            quint64 chr = static_cast<quint64>(u(5)) * 8192u;
+            if (nes2) {
+                mapper |= (u(8) & 0x0f) << 8;
+                submapper = u(8) >> 4;
+                const unsigned prgMsb = u(9) & 0x0f;
+                const unsigned chrMsb = u(9) >> 4;
+                prg = prgMsb == 0x0f
+                    ? (static_cast<quint64>(1) << (u(4) >> 2)) * ((u(4) & 3) * 2 + 1)
+                    : static_cast<quint64>((prgMsb << 8) | u(4)) * 16384u;
+                chr = chrMsb == 0x0f
+                    ? (static_cast<quint64>(1) << (u(5) >> 2)) * ((u(5) & 3) * 2 + 1)
+                    : static_cast<quint64>((chrMsb << 8) | u(5)) * 8192u;
+            }
+            text = QString("System: NES\nFormat: %1\nMapper: %2\nSubmapper: %3\nPRG ROM: %4 bytes\nCHR ROM: %5 bytes\nTrainer: %6\nMirroring: %7\nActual file size: %8 bytes")
+                .arg(nes2 ? "NES 2.0" : "iNES 1.0").arg(mapper).arg(nes2 ? QString::number(submapper) : "n/a").arg(prg).arg(chr)
                 .arg((u(6) & 4) ? "512 bytes" : "none")
                 .arg((u(6) & 8) ? "four-screen" : ((u(6) & 1) ? "vertical" : "horizontal"))
                 .arg(bytes.size());
