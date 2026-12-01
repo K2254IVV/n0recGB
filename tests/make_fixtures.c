@@ -52,8 +52,13 @@ static int make_nes(const char *path) {
         0x6c, 0x00, 0x81
     };
     memcpy(rom + 16, program, sizeof program);
-    rom[16 + 0x100] = 0x00;
+    rom[16 + 0x100] = 0x20;
     rom[16 + 0x101] = 0x80;
+    rom[16 + 0x102] = 0x00;
+    rom[16 + 0x103] = 0x80;
+    rom[16 + 0x020] = 0x6c;
+    rom[16 + 0x021] = 0x02;
+    rom[16 + 0x022] = 0x81;
     const size_t vector = 16 + 0x3ffc;
     rom[vector] = 0x00;
     rom[vector + 1] = 0x80;
