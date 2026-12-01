@@ -1,5 +1,5 @@
-/* N0Rec / GB runtime: память + MBC1/3/5, PPU (DMG + GBC, раздельные слои BG/спрайты), таймер,
- * джойпад, прерывания, HDMA, double speed. Звук: apu.c. */
+/* N0Rec / GB runtime: memory, MBC1/3/5, PPU (DMG + GBC with separate BG/sprite layers), timer,
+ * joypad, interrupts, HDMA, and double speed. Audio is implemented in apu.c. */
 #include "gb_rt.h"
 #include <string.h>
 #include <time.h>
@@ -11,16 +11,16 @@ uint16_t SP, PC;
 uint8_t IME, ei_pend;
 uint8_t IFR, IER;
 uint32_t rom_bank = 1;
-int gb_cgb;        /* 1 = режим GBC */
+int gb_cgb;        /* 1 = GBC mode. */
 static int dbl;    /* double speed */
 
-/* ---------- картридж ---------- */
+/* ---------- cartridge ---------- */
 static uint8_t *rom;
 static size_t rom_size;
 static uint32_t nbanks;
 static uint8_t *cram;
 static uint32_t cram_size;
-static int mbc;                 /* 0 нет, 1, 3, 5 */
+static int mbc;                 /* 0 = none; 1, 3, or 5 = MBC type. */
 static int has_battery;
 static uint8_t cram_en;
 static uint32_t cram_bank, mbc1_lo = 1, mbc1_hi, mbc1_mode;
@@ -62,9 +62,9 @@ static uint32_t vbk, svbk = 1;
 static uint8_t LCDC, STAT, SCY, SCX, LY, LYC, BGP, OBP0, OBP1, WY, WX, DMA_;
 static uint8_t TIMA, TMA, TAC, SB, SC, joyp_sel, key1;
 static uint16_t sysclk;
-static uint8_t keys_dir, keys_btn; /* 1 = нажата */
+static uint8_t keys_dir, keys_btn; /* 1 = pressed. */
 
-/* GBC палитры */
+/* GBC palettes. */
 static uint8_t bcps, ocps, bcpd[64], ocpd[64];
 static uint32_t cgb_bg[8][4], cgb_ob[8][4];
 /* HDMA */
@@ -101,7 +101,7 @@ int gb_load_rom_mem(const uint8_t *data, size_t size, const char *sav) {
         FILE *s = fopen(sav_path, "rb");
         if (s) { size_t n = fread(cram, 1, cram_size, s); (void)n; fclose(s); }
     }
-    /* цель задаётся при рекомпиляции (--target gb|gbc): GBC-режим только для gbc-цели и ROM с флагом CGB */
+    /* The recompilation target is selected with --target gb|gbc. GBC mode requires the gbc target and a CGB-capable ROM. */
     gb_cgb = GEN_TARGET_CGB && (rom[0x143] & 0x80);
     has_rtc = (t == 0x0F || t == 0x10);
     rtc_zero = (int64_t)time(NULL);
@@ -121,7 +121,7 @@ int gb_load_rom_mem(const uint8_t *data, size_t size, const char *sav) {
 
 int gb_load_rom(const char *path) {
     FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "не могу открыть ROM: %s\n", path); return 0; }
+    if (!f) { fprintf(stderr, "cannot open ROM: %s\n", path); return 0; }
     fseek(f, 0, SEEK_END);
     size_t n = (size_t)ftell(f);
     fseek(f, 0, SEEK_SET);
@@ -136,9 +136,9 @@ int gb_load_rom(const char *path) {
 }
 
 /* ---------- PPU ---------- */
-uint32_t gb_fb[144][160];   /* итоговый кадр (BG + спрайты) */
-uint32_t gb_bg[144][160];   /* слой фона/окна */
-uint32_t gb_spr[144][160];  /* слой спрайтов, 0 = прозрачно */
+uint32_t gb_fb[144][160];   /* Final frame (background + sprites). */
+uint32_t gb_bg[144][160];   /* Background/window layer. */
+uint32_t gb_spr[144][160];  /* Sprite layer; 0 means transparent. */
 static int ppu_cyc, ppu_mode = 2, win_line, stat_line, off_cyc;
 void gb_platform_frame(void);
 
@@ -163,11 +163,11 @@ static void hdma_block(void) {
     if (--hdma_blocks == 0) hdma_active = 0;
 }
 
-int gb_skip_render; /* 1 = не рисовать строки (кадр будет пропущен), тайминг сохраняется */
+int gb_skip_render; /* 1 skips scanline rendering (the frame is skipped) while preserving timing. */
 
 static void render_line(void) {
     int y = LY;
-    if (gb_skip_render) { /* внутренний счётчик строк окна должен идти и в пропущенном кадре */
+    if (gb_skip_render) { /* The internal window-line counter must advance even when rendering is skipped. */
         if ((LCDC & 0x20) && y >= WY && WX <= 166 && (gb_cgb || (LCDC & 1)) && WX - 7 < 160) win_line++;
         return;
     }
@@ -223,7 +223,7 @@ static void render_line(void) {
             int oy = oam[i * 4] - 16;
             if (y >= oy && y < oy + h) list[n++] = i;
         }
-        if (!gb_cgb) { /* DMG: меньший X выигрывает, при равенстве меньший индекс */
+        if (!gb_cgb) { /* DMG: lower X has priority; ties are resolved by lower OAM index. */
             for (int i = 1; i < n; i++) {
                 int k = list[i], j = i - 1;
                 while (j >= 0 && oam[list[j] * 4 + 1] > oam[k * 4 + 1]) { list[j + 1] = list[j]; j--; }
@@ -289,7 +289,7 @@ static void ppu_advance(int cyc) {
     stat_update();
 }
 
-/* ---------- таймер ---------- */
+/* ---------- timer ---------- */
 static const uint16_t tmask[4] = {512, 8, 32, 128};
 static void tima_inc(void) { if (++TIMA == 0) { TIMA = TMA; IFR |= 4; } }
 static int half;
@@ -316,12 +316,12 @@ void gb_tick(int cyc) {
     ppu_advance(pc);
 }
 
-/* STOP: переключение скорости на GBC */
+/* STOP: switch speed on GBC. */
 void gb_stop(void) {
     if (gb_cgb && (key1 & 1)) { dbl ^= 1; key1 = (uint8_t)((key1 & ~1) | 0); sysclk = 0; }
 }
 
-/* ---------- прерывания / HALT ---------- */
+/* ---------- interrupts / HALT ---------- */
 void gb_service_irq(void) {
     uint8_t p = IFR & IER & 0x1F;
     for (int i = 0; i < 5; i++) {
@@ -341,11 +341,11 @@ void gb_halt(void) {
 }
 
 void gb_invalid(uint8_t op, uint16_t pc) {
-    fprintf(stderr, "недопустимый опкод %02X по адресу %04X (bank %u)\n", op, pc, rom_bank);
+    fprintf(stderr, "invalid opcode %02X at address %04X (bank %u)\n", op, pc, rom_bank);
     gb_shutdown(2);
 }
 
-/* ---------- трассировка адресов интерпретатора -> seeds ---------- */
+/* ---------- interpreter address tracing -> seeds ---------- */
 static uint8_t *seen;
 void gb_note_interp(uint16_t pc) {
     if (pc >= 0x8000) return;
@@ -354,7 +354,7 @@ void gb_note_interp(uint16_t pc) {
     if (idx < nbanks * 0x4000) seen[idx] = 1;
 }
 
-/* ---------- шина ---------- */
+/* ---------- bus ---------- */
 static uint8_t io_rd(uint16_t a) {
     switch (a) {
     case 0xFF00: {
@@ -467,7 +467,7 @@ static void io_wr(uint16_t a, uint8_t v) {
     case 0xFF54: hdma_dst = (uint16_t)((hdma_dst & 0xFF00) | (v & 0xF0)); break;
     case 0xFF55:
         if (!gb_cgb) break;
-        if (hdma_active && !(v & 0x80)) { hdma_active = 0; break; } /* остановка HBlank-DMA */
+        if (hdma_active && !(v & 0x80)) { hdma_active = 0; break; } /* Stop HBlank DMA. */
         hdma_blocks = (v & 0x7F) + 1;
         if (v & 0x80) hdma_active = 1;
         else { while (hdma_blocks) hdma_block(); hdma_active = 0; }
@@ -532,7 +532,7 @@ void wr(uint16_t a, uint8_t v) {
     }
 }
 
-/* ---------- старт / завершение ---------- */
+/* ---------- startup / shutdown ---------- */
 void gb_reset(void) {
     if (gb_cgb) { RA = 0x11; FZ = 1; FN = 0; FH = 0; FC = 0; RB = 0x00; RC = 0x00; RD = 0xFF; RE = 0x56; RH = 0x00; RL = 0x0D; }
     else { RA = 0x01; FZ = 1; FN = 0; FH = 1; FC = 1; RB = 0x00; RC = 0x13; RD = 0x00; RE = 0xD8; RH = 0x01; RL = 0x4D; }
@@ -569,7 +569,7 @@ void gb_save(void) {
     if (sp && seen) {
         FILE *f = fopen(sp, "w");
         if (f) {
-            fprintf(f, "# bank:addr, адреса, выполненные интерпретатором\n");
+            fprintf(f, "# bank:addr, addresses executed by the interpreter\n");
             for (uint32_t i = 0; i < nbanks * 0x4000; i++)
                 if (seen[i]) {
                     if (i < 0x4000) fprintf(f, "00:%04x\n", i);

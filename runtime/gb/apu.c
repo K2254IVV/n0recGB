@@ -1,4 +1,4 @@
-/* N0Rec / GB: APU (DMG). 4 канала, frame sequencer от DIV, микс в стерео с усреднением по периоду сэмпла. */
+/* N0Rec / GB: DMG audio processing unit. Four channels, DIV-driven frame sequencer, stereo mix averaged over each sample period. */
 #include "gb_rt.h"
 #include "config.h"
 #include <string.h>
@@ -14,8 +14,8 @@ static Sq c1, c2;
 static struct { int on, dac, len, len_en, timer, freq, shift, pos; } c3;
 static struct { int on, dac, len, len_en, timer, vol, env_init, env_dir, env_period, env_timer, shift, width, div, lfsr; } c4;
 static uint8_t wave[16];
-static uint8_t reg[0x30];  /* сырые значения NRxx (FF10..FF3F) для чтения */
-static int power, fs_next; /* fs_next - шаг frame sequencer, который выполнится следующим */
+static uint8_t reg[0x30];  /* Raw NRxx register values (FF10..FF3F), retained for reads. */
+static int power, fs_next; /* fs_next is the next frame-sequencer step to execute. */
 static uint8_t nr50, nr51;
 
 void (*apu_sink)(int16_t l, int16_t r) = NULL;
@@ -33,7 +33,7 @@ static const uint8_t RMASK[0x30] = {
     /*20*/ 0xFF, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x70, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
     /*30*/ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
-/* ---------------- помощники ---------------- */
+/* ---------------- helpers ---------------- */
 static int sweep_calc(Sq *c) {
     int d = c->sw_shadow >> c->sw_shift;
     int n = c->sw_dir ? c->sw_shadow - d : c->sw_shadow + d;
@@ -104,9 +104,9 @@ static int sq_out(const Sq *c) {
     return ((DUTY[c->duty] >> (7 - c->pos)) & 1) ? c->vol : 0;
 }
 
-/* ---------------- такт (вызывается каждые 4 T-цикла) ---------------- */
+/* ---------------- clock (called every 4 T-cycles) ---------------- */
 void apu_step4(void) {
-    if (!power) { /* тишина, но сэмплы идут */
+    if (!power) { /* Output silence while continuing to produce samples. */
         sumL += 0; sumR += 0; nsum++;
     } else {
         Sq *sq[2] = {&c1, &c2};
@@ -159,7 +159,7 @@ void apu_step4(void) {
     }
 }
 
-/* ---------------- регистры ---------------- */
+/* ---------------- registers ---------------- */
 uint8_t apu_read(uint16_t a) {
     if (a >= 0xFF30) return wave[a & 15];
     if (a == 0xFF26) return 0x70 | (power << 7) | (c1.on) | (c2.on << 1) | (c3.on << 2) | (c4.on << 3);
@@ -183,7 +183,7 @@ void apu_write(uint16_t a, uint8_t v) {
         return;
     }
     if (a < 0xFF10 || a > 0xFF25) return;
-    if (!power) { /* на DMG длины писать можно и при выключенном звуке */
+    if (!power) { /* On DMG, length counters can be written while audio is powered off. */
         if (a == 0xFF11) c1.len = 64 - (v & 63);
         else if (a == 0xFF16) c2.len = 64 - (v & 63);
         else if (a == 0xFF1B) c3.len = 256 - v;
@@ -260,7 +260,7 @@ void apu_init(int rate) {
     period_cyc = 4194304.0 / sample_rate;
     power_off();
     power = 1; fs_next = 0;
-    /* состояние после загрузочного ROM DMG (без бипа) */
+    /* State after the DMG boot ROM (without the startup chime). */
     apu_write(0xFF24, 0x77); apu_write(0xFF25, 0xF3);
     apu_write(0xFF11, 0xBF); apu_write(0xFF12, 0xF3); apu_write(0xFF14, 0xBF);
     c1.vol = 0;

@@ -1,4 +1,4 @@
-/* N0Rec / GB: точка входа + платформа. SDL3 (окно, ввод, звук, темп 59.73 Гц) или headless для тестов. */
+/* N0Rec / GB: entry point and platform layer. SDL3 (window, input, audio, 59.73 Hz pacing) or headless tests. */
 #include "gb_rt.h"
 #include "config.h"
 #include <string.h>
@@ -23,7 +23,7 @@ static uint32_t fb_hash(void) {
     return h;
 }
 
-/* ---- накопление звука (общее) ---- */
+/* ---- shared audio accumulation ---- */
 static int16_t *abuf;
 static size_t acount, acap;
 static void audio_push(int16_t l, int16_t r) {
@@ -33,7 +33,7 @@ static void audio_push(int16_t l, int16_t r) {
 }
 
 #ifdef N0REC_HEADLESS
-/* --press F:KEYS  (KEYS: S=Start s=Select A B R L U D), кнопка держится 4 кадра */
+/* --press FRAME:KEYS (S=Start, s=Select, A, B, R, L, U, D); the button is held for 4 frames. */
 static struct { int frame; uint8_t dir, btn; } presses[64];
 static int npress;
 static void add_press(const char *a) {
@@ -100,7 +100,7 @@ static uint8_t kdir, kbtn;
 static uint32_t big[GB_BUF_PIXELS];
 static int logical_w = 160, stretch_mode, is_fs;
 
-/* ---- привязки: на действие до 8 токенов (клавиша или Pad:*) ---- */
+/* ---- bindings: up to 8 tokens per action (keyboard key or Pad:*) ---- */
 #define MAXTOK 8
 enum { PT_NONE, PT_BUTTON, PT_STICK, PT_TRIGGER };
 typedef struct { SDL_Scancode sc; int ptype, pid; } Tok;
@@ -131,10 +131,10 @@ static void parse_binds(void) {
             if (!strncmp(parts[i], "Pad:", 4)) {
                 for (size_t k = 0; k < sizeof pad_names / sizeof *pad_names; k++)
                     if (!strcmp(parts[i] + 4, pad_names[k].name)) { t.ptype = pad_names[k].type; t.pid = pad_names[k].id; }
-                if (t.ptype == PT_NONE) { fprintf(stderr, "config.ini: неизвестная кнопка геймпада '%s'\n", parts[i]); continue; }
+                if (t.ptype == PT_NONE) { fprintf(stderr, "config.ini: unknown gamepad button '%s'\n", parts[i]); continue; }
             } else {
                 t.sc = SDL_GetScancodeFromName(parts[i]);
-                if (t.sc == SDL_SCANCODE_UNKNOWN) { fprintf(stderr, "config.ini: неизвестная клавиша '%s'\n", parts[i]); continue; }
+                if (t.sc == SDL_SCANCODE_UNKNOWN) { fprintf(stderr, "config.ini: unknown key '%s'\n", parts[i]); continue; }
             }
             toks[a][ntoks[a]++] = t;
         }
@@ -168,7 +168,7 @@ static int action_down(int a) {
 
 static void set_fullscreen(int on) {
     is_fs = on;
-    SDL_SetWindowFullscreen(win, on != 0); /* режим по умолчанию = borderless-фуллскрин на рабочем столе, без смены разрешения */
+    SDL_SetWindowFullscreen(win, on != 0); /* Default mode is borderless desktop fullscreen; display resolution is unchanged. */
     if (on) SDL_HideCursor(); else SDL_ShowCursor();
 }
 
@@ -187,13 +187,13 @@ static void apply_aspect(void) {
     }
 }
 
-/* ---- темп ---- */
+/* ---- frame pacing ---- */
 static int cur_ff, skip_streak;
 static uint64_t last_present;
 
 static uint64_t frame_ns(void) {
     int sp = cur_ff ? gb_cfg.ff_speed : gb_cfg.speed;
-    if (sp <= 0) return 0; /* без ограничения */
+    if (sp <= 0) return 0; /* unlimited */
     return (uint64_t)16742706 * 100 / (uint64_t)sp;
 }
 
@@ -209,14 +209,14 @@ void gb_platform_frame(void) {
             for (int i = 0; i < 8; i++)
                 if (pads[i] && SDL_GetGamepadID(pads[i]) == e.gdevice.which) { SDL_CloseGamepad(pads[i]); pads[i] = NULL; }
         } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT)) {
-            set_fullscreen(!is_fs); /* Alt+Enter всегда работает */
+            set_fullscreen(!is_fs); /* Alt+Enter is always available. */
         }
     }
     uint8_t act[GB_ACT_COUNT];
     for (int a = 0; a < GB_ACT_COUNT; a++) act[a] = (uint8_t)action_down(a);
     kdir = (uint8_t)(act[GB_ACT_RIGHT] | act[GB_ACT_LEFT] << 1 | act[GB_ACT_UP] << 2 | act[GB_ACT_DOWN] << 3);
     kbtn = (uint8_t)(act[GB_ACT_A] | act[GB_ACT_B] << 1 | act[GB_ACT_SELECT] << 2 | act[GB_ACT_START] << 3);
-    /* физически невозможные Лево+Право / Вверх+Вниз игры не любят - гасим обе */
+    /* Games may mishandle impossible Left+Right / Up+Down combinations; cancel both directions. */
     if ((kdir & 3) == 3) kdir &= ~3;
     if ((kdir & 12) == 12) kdir &= ~12;
     gb_set_keys(kdir, kbtn);
@@ -229,7 +229,7 @@ void gb_platform_frame(void) {
     uint64_t now = SDL_GetTicksNS();
     int unlimited = fns == 0;
 
-    /* показывать ли этот кадр: пропущенный кадр не рисовался, а при безлимите показываем каждый 8-й (иначе вывод тормозит эмуляцию) */
+    /* Whether to present this frame: skipped frames are not drawn; in unlimited mode, present every eighth frame to avoid slowing emulation. */
     int present = !was_skipped;
     if (present && unlimited && now - last_present < 8000000) present = 0;
     if (present) {
@@ -243,7 +243,7 @@ void gb_platform_frame(void) {
     }
     if (astream) {
         if (gb_cfg.speed == 100 && !cur_ff) {
-            /* если очередь разрослась (рассинхрон), сбрасываем - лучше щелчок, чем растущая задержка */
+            /* If the queue grows out of sync, drop buffered audio; a click is preferable to increasing latency. */
             if (SDL_GetAudioStreamQueued(astream) > gb_cfg.sample_rate * 4 / 5) SDL_ClearAudioStream(astream);
             SDL_PutAudioStreamData(astream, abuf, (int)(acount * sizeof(int16_t)));
         } else if (SDL_GetAudioStreamQueued(astream) > 0) SDL_ClearAudioStream(astream);
@@ -254,17 +254,17 @@ void gb_platform_frame(void) {
         next_ns += fns;
         now = SDL_GetTicksNS();
         if (next_ns > now) {
-            /* грубо спим, последние ~2 мс крутимся: SDL_Delay на Windows неточный */
+            /* Sleep coarsely, then busy-wait for the final ~2 ms because SDL_Delay is imprecise on Windows. */
             if (next_ns - now > 2000000) SDL_DelayNS(next_ns - now - 2000000);
             while (SDL_GetTicksNS() < next_ns) { }
             skip_streak = 0;
         } else if (now - next_ns > 100000000) { next_ns = now; skip_streak = 0; }
-        /* не успеваем -> следующий кадр не рисуем (максимум 4 подряд) */
+        /* If behind schedule, skip the next frame (up to 4 consecutive frames). */
         gb_skip_render = gb_cfg.frameskip_auto && now > next_ns + fns && skip_streak < 4;
         if (gb_skip_render) skip_streak++; else skip_streak = 0;
     } else {
         next_ns = SDL_GetTicksNS();
-        gb_skip_render = (frames & 7) != 0; /* в безлимите рисуем 1 кадр из 8 */
+        gb_skip_render = (frames & 7) != 0; /* In unlimited mode, render one frame out of every eight. */
     }
     if (gb_max_frames && frames >= gb_max_frames) gb_shutdown(0);
 }
@@ -281,7 +281,7 @@ static void platform_init(void) {
     }
     SDL_WindowFlags wf = SDL_WINDOW_RESIZABLE | (gb_cfg.borderless ? SDL_WINDOW_BORDERLESS : 0);
     win = SDL_CreateWindow(GEN_ROM_TITLE, lw * ws, 144 * ws, wf);
-    if (!win) { fprintf(stderr, "окно: %s\n", SDL_GetError()); exit(1); }
+    if (!win) { fprintf(stderr, "window: %s\n", SDL_GetError()); exit(1); }
     ren = SDL_CreateRenderer(win, NULL);
     SDL_SetRenderVSync(ren, 0); /* темп держим сами; vsync на 60 Гц дёргал бы 59.73 */
     apply_aspect();
@@ -293,7 +293,7 @@ static void platform_init(void) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, gb_cfg.sample_rate};
         astream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
         if (astream) { apu_sink = audio_push; SDL_ResumeAudioStreamDevice(astream); }
-        else fprintf(stderr, "звук отключён: %s\n", SDL_GetError());
+        else fprintf(stderr, "audio disabled: %s\n", SDL_GetError());
     }
     next_ns = SDL_GetTicksNS();
 }
@@ -329,7 +329,7 @@ int main(int argc, char **argv) {
     if (!rom) { fprintf(stderr, "usage: %s [--frames N] [--ppm out.ppm] [--wav out.wav] game.gb\n", argv[0]); return 1; }
     if (!gb_load_rom(rom)) return 1;
     if (gb_rom_crc32() != GEN_ROM_CRC32)
-        fprintf(stderr, "ВНИМАНИЕ: CRC32 ROM (%08X) не совпадает с тем, что рекомпилировали (%08X)\n", gb_rom_crc32(), GEN_ROM_CRC32);
+        fprintf(stderr, "WARNING: ROM CRC32 (%08X) does not match the ROM used for recompilation (%08X)\n", gb_rom_crc32(), GEN_ROM_CRC32);
 #endif
     gb_reset();
     platform_init();
