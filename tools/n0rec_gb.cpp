@@ -592,7 +592,7 @@ static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &legacy_ins,
             const N0RecInstruction &instruction = ir->instructions[i];
             uint32_t key = KEY((int)instruction.bank, (int)instruction.address);
             auto found = legacy_ins.find(key);
-            if (found != legacy_ordered_ins.end()) ordered_ins.emplace(key, found->second);
+            if (found != legacy_ins.end()) ordered_ins.emplace(key, found->second);
         }
     } else {
         ordered_ins = legacy_ins;
@@ -614,7 +614,7 @@ static string emit_c(const Rom &rom, const std::map<uint32_t, Ins> &legacy_ins,
     w("    default: PC = pc; gb_interp_step(); pc = PC; goto dispatch;");
     w("    }");
     std::set<uint32_t> after_ei;
-    for (auto it = ordered_ins.begin(); it != ordered_ordered_ins.end(); ++it) {
+    for (auto it = ordered_ins.begin(); it != ordered_ins.end(); ++it) {
         const Ins &i = it->second;
         int b = i.bank, a = i.addr;
         uint32_t k = it->first;
