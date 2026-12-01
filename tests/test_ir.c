@@ -1,8 +1,14 @@
 #include "n0rec/ir.h"
 
-#include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+        return 1; \
+    } \
+} while (0)
 
 int main(void) {
     N0RecProgram program;
@@ -22,39 +28,39 @@ int main(void) {
     instruction.cycles_max = 4;
     instruction.flags = N0REC_INSN_VALID;
     strcpy(instruction.mnemonic, "nop");
-    assert(n0rec_ir_add_instruction(&program, &instruction, &first));
-    assert(first == 0);
+    CHECK(n0rec_ir_add_instruction(&program, &instruction, &first));
+    CHECK(first == 0);
 
     memset(&block, 0, sizeof(block));
     block.address = 0x0100;
     block.first_instruction = 0;
     block.instruction_count = 1;
     block.flags = N0REC_BLOCK_ENTRY;
-    assert(n0rec_ir_add_block(&program, &block, &first));
-    assert(first == 0);
+    CHECK(n0rec_ir_add_block(&program, &block, &first));
+    CHECK(first == 0);
 
     block.address = 0x0101;
     block.first_instruction = 1;
     block.instruction_count = 0;
     block.flags = N0REC_BLOCK_DATA;
-    assert(n0rec_ir_add_block(&program, &block, NULL));
+    CHECK(n0rec_ir_add_block(&program, &block, NULL));
 
     memset(&edge, 0, sizeof(edge));
     edge.from_block = 0;
     edge.to_block = 1;
     edge.kind = N0REC_EDGE_FALLTHROUGH;
-    assert(n0rec_ir_add_edge(&program, &edge));
+    CHECK(n0rec_ir_add_edge(&program, &edge));
 
     memset(&function, 0, sizeof(function));
     function.entry_block = 0;
     strcpy(function.name, "reset");
-    assert(n0rec_ir_add_function(&program, &function));
+    CHECK(n0rec_ir_add_function(&program, &function));
 
-    assert(n0rec_ir_validate(&program, error, sizeof(error)));
+    CHECK(n0rec_ir_validate(&program, error, sizeof(error)));
     edge.to_block = 7;
-    assert(!n0rec_ir_add_edge(&program, &edge));
-    assert(!n0rec_ir_validate(NULL, error, sizeof(error)));
-    assert(strcmp(error, "program is null") == 0);
+    CHECK(!n0rec_ir_add_edge(&program, &edge));
+    CHECK(!n0rec_ir_validate(NULL, error, sizeof(error)));
+    CHECK(strcmp(error, "program is null") == 0);
 
     n0rec_ir_free(&program);
     puts("n0rec IR tests passed");
