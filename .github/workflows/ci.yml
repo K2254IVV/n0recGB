@@ -50,6 +50,8 @@ jobs:
         run: |
           build/n0rec-nes-runtime /tmp/nrom-fixture.nes --frames 1 --ppm /tmp/nrom.ppm
           test -s /tmp/nrom.ppm
-          build/n0rec-nes /tmp/nrom-fixture.nes --asm /tmp/nrom.asm --cfg /tmp/nrom.dot
+          build/n0rec-nes /tmp/nrom-fixture.nes --asm /tmp/nrom.asm --cfg /tmp/nrom.dot --autotrace --trace-frames 1 --trace /tmp/nrom.trace
           grep -q 'reset' /tmp/nrom.asm
           grep -q 'digraph MASTER844' /tmp/nrom.dot
+          grep -q 'observed' /tmp/nrom.dot
+          grep -q '^PC ' /tmp/nrom.trace
