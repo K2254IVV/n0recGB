@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -321,6 +322,7 @@ static bool build_ir(const Rom &rom,
                      const std::map<uint32_t, Ins> &ins,
                      const std::set<uint32_t> &heads,
                      const std::vector<uint32_t> &entry_keys,
+                     const std::set<std::pair<uint32_t, uint32_t>> &observed_edges,
                      N0RecProgram *program,
                      string &error) {
     std::set<uint32_t> leaders = heads;
@@ -454,6 +456,21 @@ static bool build_ir(const Rom &rom,
                 n0rec_ir_free(program);
                 return false;
             }
+        }
+    }
+
+    for (const auto &observed : observed_edges) {
+        auto from = block_indices.find(observed.first);
+        auto to = block_indices.find(observed.second);
+        if (from == block_indices.end() || to == block_indices.end()) continue;
+        N0RecEdge edge{};
+        edge.from_block = from->second;
+        edge.to_block = to->second;
+        edge.kind = N0REC_EDGE_RUNTIME_OBSERVED;
+        if (!n0rec_ir_add_edge(program, &edge)) {
+            error = "unable to append runtime-observed edge to shared IR";
+            n0rec_ir_free(program);
+            return false;
         }
     }
 
@@ -930,9 +947,154 @@ static fs::path find_runtime(const char *argv0, const string &user) {
     return {};
 }
 
+
+struct RuntimeTrace {
+    std::vector<std::pair<int, int>> seeds;
+    std::set<std::pair<uint32_t, uint32_t>> edges;
+};
+
+static string shell_quote(const string &value) {
+#ifdef _WIN32
+    string quoted = "\\"";
+    for (char c : value) {
+        if (c == '"') quoted += "\\\\\\"";
+        else quoted += c;
+    }
+    quoted += "\\"";
+    return quoted;
+#else
+    string quoted = "'";
+    for (char c : value) {
+        if (c == '\'') quoted += "'\\\\''";
+        else quoted += c;
+    }
+    quoted += "'";
+    return quoted;
+#endif
+}
+
+static bool run_command(const string &command) {
+    return std::system(command.c_str()) == 0;
+}
+
+static bool run_autotrace(const Rom &rom, const fs::path &runtime,
+                          const string &rom_path, int frame_count,
+                          RuntimeTrace *result, string &error) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path temp = fs::temp_directory_path() /
+        F("n0rec-autotrace-%lld", (long long)stamp);
+    const fs::path project = temp / "project";
+    const fs::path build = project / "build";
+    const fs::path binary =
+#ifdef _WIN32
+        build / "game.exe";
+#else
+        build / "game";
+#endif
+    const char *runtime_files[] = {
+        "gb_rt.h", "gb_rt.c", "apu.c", "config.h", "config.c", "main.c", "main_qt.cpp"
+    };
+    const std::vector<std::vector<string>> patterns = {
+        {}, {"--press", "1:R"}, {"--press", "1:L"}, {"--press", "1:U"},
+        {"--press", "1:D"}, {"--press", "1:A"}, {"--press", "1:B"},
+        {"--press", "1:AS"}, {"--press", "1:RL"}
+    };
+    std::set<std::pair<int, int>> unique_seeds;
+    std::error_code ec;
+
+    try {
+        fs::create_directories(project / "runtime");
+        for (const char *name : runtime_files)
+            fs::copy_file(runtime / name, project / "runtime" / name,
+                          fs::copy_options::overwrite_existing);
+        const std::map<uint32_t, Ins> no_instructions;
+        const std::set<uint32_t> no_heads;
+        write_file(project / "game_gen.c", emit_c(rom, no_instructions, no_heads));
+        write_file(project / "gb_interp.c", emit_interp());
+        write_file(project / "CMakeLists.txt", emit_cmake(false));
+
+        string configure = "cmake -S " + shell_quote(project.string()) +
+            " -B " + shell_quote(build.string()) + " -DN0REC_FRONTEND=headless";
+        if (!run_command(configure)) {
+            error = "CMake configuration failed for the interpreter-only autotrace project";
+            fs::remove_all(temp, ec);
+            return false;
+        }
+        string compile = "cmake --build " + shell_quote(build.string()) + " --parallel 2";
+        if (!run_command(compile)) {
+            error = "build failed for the interpreter-only autotrace project";
+            fs::remove_all(temp, ec);
+            return false;
+        }
+
+        for (size_t run = 0; run < patterns.size(); ++run) {
+            const fs::path seed_file = temp / F("seeds-%zu.txt", run);
+            const fs::path edge_file = temp / F("edges-%zu.txt", run);
+            string command;
+#ifdef _WIN32
+            command = "set \\"N0REC_SEEDS=" + seed_file.string() +
+                "\\" && set \\"N0REC_TRACE_EDGES=" + edge_file.string() +
+                "\\" && " + shell_quote(binary.string());
+#else
+            command = "N0REC_SEEDS=" + shell_quote(seed_file.string()) +
+                " N0REC_TRACE_EDGES=" + shell_quote(edge_file.string()) +
+                " " + shell_quote(binary.string());
+#endif
+            command += " --frames " + std::to_string(frame_count);
+            for (const string &argument : patterns[run])
+                command += " " + shell_quote(argument);
+            command += " " + shell_quote(fs::absolute(rom_path).string());
+            if (!run_command(command)) {
+                error = F("interpreter autotrace run %zu failed", run + 1);
+                fs::remove_all(temp, ec);
+                return false;
+            }
+
+            {
+                std::ifstream input(seed_file);
+                string line;
+                while (std::getline(input, line)) {
+                    int bank = 0, address = 0;
+                    if (sscanf(line.c_str(), "%x:%x", &bank, &address) == 2)
+                        unique_seeds.insert({bank, address});
+                }
+            }
+            {
+                std::ifstream input(edge_file);
+                string line;
+                while (std::getline(input, line)) {
+                    int from_bank = 0, from_address = 0;
+                    int to_bank = 0, to_address = 0;
+                    if (sscanf(line.c_str(), "EDGE %x:%x %x:%x",
+                               &from_bank, &from_address,
+                               &to_bank, &to_address) == 4) {
+                        result->edges.insert({
+                            KEY(from_bank, from_address),
+                            KEY(to_bank, to_address)
+                        });
+                    }
+                }
+            }
+        }
+    } catch (const std::exception &exception) {
+        error = F("autotrace failed: %s", exception.what());
+        fs::remove_all(temp, ec);
+        return false;
+    }
+
+    result->seeds.assign(unique_seeds.begin(), unique_seeds.end());
+    fs::remove_all(temp, ec);
+    if (result->seeds.empty()) {
+        error = "autotrace completed but the interpreter reported no executed ROM addresses";
+        return false;
+    }
+    return true;
+}
+
 int main(int argc, char **argv) {
     string rompath, out, seeds, disasm, rtdir, style = "functions", namesf, target, dump_cfg;
-    bool no_recomp = false, embed = false;
+    bool no_recomp = false, embed = false, autotrace = false;
+    int trace_frames = 60;
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
         auto next = [&]() -> string { return i + 1 < argc ? argv[++i] : ""; };
@@ -944,6 +1106,8 @@ int main(int argc, char **argv) {
         else if (a == "--names") namesf = next();
         else if (a == "--target") target = next();
         else if (a == "--dump-cfg") dump_cfg = next();
+        else if (a == "--autotrace") autotrace = true;
+        else if (a == "--trace-frames") trace_frames = std::atoi(next().c_str());
         else if (a == "--no-recomp") no_recomp = true;
         else if (a == "--embed-rom") embed = true;
         else if (a[0] != '-') rompath = a;
@@ -955,7 +1119,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (rompath.empty() || out.empty()) {
-        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat|macroC] [--names names.txt] [--seeds f] [--disasm f] [--dump-cfg cfg.json] [--embed-rom] [--no-recomp] [--runtime dir]\n");
+        fprintf(stderr, "n0rec-gb game.gb -o out_dir --target gb|gbc [--style functions|flat|macroC] [--names names.txt] [--seeds f] [--disasm f] [--dump-cfg cfg.json] [--autotrace] [--trace-frames N] [--embed-rom] [--no-recomp] [--runtime dir]\n");
         return 1;
     }
     std::ifstream f(rompath, std::ios::binary);
@@ -964,7 +1128,7 @@ int main(int argc, char **argv) {
     if (data.size() < 0x150) { fprintf(stderr, "ROM is too small\n"); return 1; }
     Rom rom(data);
     if (target == "nes") {
-        fprintf(stderr, "NES native C generation is not implemented yet; no project was generated.\\n");
+        fprintf(stderr, "NES native C generation is not implemented yet; no project was generated.\n");
         return 1;
     }
     if (target != "gb" && target != "gbc") {
@@ -985,12 +1149,33 @@ int main(int argc, char **argv) {
             if (sscanf(ln.c_str(), "%x:%x", &b, &a) == 2) sd.push_back({b, a});
         }
     }
-    std::map<uint32_t, Ins> ins;
-    std::set<uint32_t> heads;
-    if (!no_recomp) discover(rom, sd, ins, heads);
+    if (trace_frames < 1 || trace_frames > 36000) {
+        fprintf(stderr, "--trace-frames must be between 1 and 36000\n");
+        return 1;
+    }
+    if (autotrace && no_recomp) {
+        fprintf(stderr, "--autotrace cannot be combined with --no-recomp\n");
+        return 1;
+    }
 
     fs::path rt = find_runtime(argv[0], rtdir);
     if (rt.empty()) { fprintf(stderr, "runtime/gb was not found (specify --runtime)\n"); return 1; }
+
+    RuntimeTrace runtime_trace;
+    if (autotrace) {
+        string trace_error;
+        if (!run_autotrace(rom, rt, rompath, trace_frames, &runtime_trace, trace_error)) {
+            fprintf(stderr, "autotrace failed: %s\n", trace_error.c_str());
+            return 1;
+        }
+        sd.insert(sd.end(), runtime_trace.seeds.begin(), runtime_trace.seeds.end());
+        printf("autotrace: runs=%zu executed_addresses=%zu observed_edges=%zu\n",
+               (size_t)9, runtime_trace.seeds.size(), runtime_trace.edges.size());
+    }
+
+    std::map<uint32_t, Ins> ins;
+    std::set<uint32_t> heads;
+    if (!no_recomp) discover(rom, sd, ins, heads);
     fs::create_directories(fs::path(out) / "runtime");
     for (const char *n : {"gb_rt.h", "gb_rt.c", "apu.c", "config.h", "config.c", "main.c", "main_qt.cpp"})
         fs::copy_file(rt / n, fs::path(out) / "runtime" / n, fs::copy_options::overwrite_existing);
@@ -1000,7 +1185,7 @@ int main(int argc, char **argv) {
 
     N0RecProgram shared_ir;
     string ir_error;
-    if (!build_ir(rom, ins, heads, ek, &shared_ir, ir_error)) {
+    if (!build_ir(rom, ins, heads, ek, runtime_trace.edges, &shared_ir, ir_error)) {
         fprintf(stderr, "IR construction failed: %s\n", ir_error.c_str());
         return 1;
     }
