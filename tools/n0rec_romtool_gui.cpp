@@ -278,7 +278,7 @@ private:
                     : static_cast<quint64>((chrMsb << 8) | u(5)) * 8192u;
             }
             text = QString("System: NES\nFormat: %1\nMapper: %2\nSubmapper: %3\nPRG ROM: %4 bytes\nCHR ROM: %5 bytes\nTrainer: %6\nMirroring: %7\nActual file size: %8 bytes")
-                .arg(nes2 ? "NES 2.0" : "iNES 1.0").arg(mapper).arg(nes2 ? QString::number(submapper) : "n/a").arg(prg).arg(chr)
+                .arg(nes2 ? "NES 2.0" : "iNES 1.0").arg(mapper).arg(nes2 ? QString::number(submapper) : QStringLiteral("n/a")).arg(prg).arg(chr)
                 .arg((u(6) & 4) ? "512 bytes" : "none")
                 .arg((u(6) & 8) ? "four-screen" : ((u(6) & 1) ? "vertical" : "horizontal"))
                 .arg(bytes.size());
