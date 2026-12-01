@@ -109,6 +109,17 @@ int main(void) {
             CHECK(n0rec_ir_postdominates(&postdominators, 3, 0));
             CHECK(!n0rec_ir_postdominates(&postdominators, 1, 0));
             CHECK(n0rec_ir_postdominates(&postdominators, 3, 1));
+            {
+                N0RecIfRegionSet regions;
+                CHECK(n0rec_ir_find_if_regions(&branch_graph, &postdominators, &regions));
+                CHECK(regions.count == 1);
+                CHECK(regions.items[0].branch_block == 0);
+                CHECK(regions.items[0].taken_block == 1);
+                CHECK(regions.items[0].fallthrough_block == 2);
+                CHECK(regions.items[0].join_block == 3);
+                CHECK(regions.items[0].condition == N0REC_CONDITION_NOT_ZERO);
+                n0rec_ir_free_if_regions(&regions);
+            }
             n0rec_ir_free_dominators(&postdominators);
             n0rec_ir_free(&branch_graph);
         }

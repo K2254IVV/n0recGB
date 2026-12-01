@@ -149,6 +149,19 @@ typedef struct {
     size_t count;
 } N0RecLoopSet;
 
+typedef struct {
+    uint32_t branch_block;
+    uint32_t taken_block;
+    uint32_t fallthrough_block;
+    uint32_t join_block;
+    uint8_t condition;
+} N0RecIfRegion;
+
+typedef struct {
+    N0RecIfRegion *items;
+    size_t count;
+} N0RecIfRegionSet;
+
 bool n0rec_ir_compute_dominators(const N0RecProgram *program,
                                  uint32_t entry_block,
                                  N0RecDominators *result);
@@ -165,6 +178,10 @@ bool n0rec_ir_find_natural_loops(const N0RecProgram *program,
                                  const N0RecDominators *dominators,
                                  N0RecLoopSet *result);
 void n0rec_ir_free_loops(N0RecLoopSet *loops);
+bool n0rec_ir_find_if_regions(const N0RecProgram *program,
+                              const N0RecDominators *postdominators,
+                              N0RecIfRegionSet *result);
+void n0rec_ir_free_if_regions(N0RecIfRegionSet *regions);
 
 #ifdef __cplusplus
 }

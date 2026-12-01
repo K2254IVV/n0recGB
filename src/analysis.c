@@ -293,3 +293,86 @@ bool n0rec_ir_postdominates(const N0RecDominators *postdominators,
                             uint32_t block) {
     return n0rec_ir_dominates(postdominators, postdominator, block);
 }
+
+
+void n0rec_ir_free_if_regions(N0RecIfRegionSet *regions) {
+    if (!regions) return;
+    free(regions->items);
+    memset(regions, 0, sizeof(*regions));
+}
+
+static size_t postdominator_count(const N0RecDominators *postdominators,
+                                  uint32_t block) {
+    const uint64_t *row = postdominators->bits +
+                          (size_t)block * postdominators->word_count;
+    size_t count = 0;
+    for (size_t w = 0; w < postdominators->word_count; ++w) {
+        uint64_t value = row[w];
+        while (value) {
+            value &= value - 1u;
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool n0rec_ir_find_if_regions(const N0RecProgram *program,
+                              const N0RecDominators *postdominators,
+                              N0RecIfRegionSet *result) {
+    if (!result) return false;
+    memset(result, 0, sizeof(*result));
+    if (!program || !postdominators ||
+        postdominators->block_count != program->block_count ||
+        (program->block_count && !postdominators->bits) ||
+        !n0rec_ir_validate(program, NULL, 0)) return false;
+
+    for (uint32_t block = 0; block < program->block_count; ++block) {
+        const N0RecEdge *taken = NULL;
+        const N0RecEdge *fallthrough = NULL;
+        uint32_t join = UINT32_MAX;
+        size_t best_score = 0;
+
+        for (size_t e = 0; e < program->edge_count; ++e) {
+            const N0RecEdge *edge = &program->edges[e];
+            if (edge->from_block != block) continue;
+            if (edge->kind == N0REC_EDGE_BRANCH) {
+                if (taken) { taken = NULL; break; }
+                taken = edge;
+            } else if (edge->kind == N0REC_EDGE_FALLTHROUGH) {
+                if (fallthrough) { fallthrough = NULL; break; }
+                fallthrough = edge;
+            }
+        }
+        if (!taken || !fallthrough ||
+            taken->condition == N0REC_CONDITION_ALWAYS ||
+            fallthrough->condition == N0REC_CONDITION_ALWAYS ||
+            taken->to_block == fallthrough->to_block) continue;
+
+        for (uint32_t candidate = 0; candidate < program->block_count; ++candidate) {
+            size_t score;
+            if (candidate == block ||
+                !n0rec_ir_postdominates(postdominators, candidate, taken->to_block) ||
+                !n0rec_ir_postdominates(postdominators, candidate, fallthrough->to_block))
+                continue;
+            score = postdominator_count(postdominators, candidate);
+            if (score > best_score) {
+                best_score = score;
+                join = candidate;
+            }
+        }
+        if (join != UINT32_MAX) {
+            N0RecIfRegion *grown = (N0RecIfRegion *)realloc(
+                result->items, (result->count + 1u) * sizeof(*result->items));
+            if (!grown) {
+                n0rec_ir_free_if_regions(result);
+                return false;
+            }
+            result->items = grown;
+            result->items[result->count++] = (N0RecIfRegion){
+                block, taken->to_block, fallthrough->to_block, join,
+                taken->condition
+            };
+        }
+    }
+    return true;
+}
