@@ -13,12 +13,20 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Install Qt6 Widgets
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qt6-base-dev
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel 2
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: ROMTool GUI smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: build/n0rec-romtool-gui --smoke-test
       - name: GB compiler smoke test
         shell: bash
         run: |
