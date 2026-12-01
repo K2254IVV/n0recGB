@@ -1,91 +1,107 @@
 # N0Rec — N. Old Recomp
 
 N0Rec is a static recompilation project for classic console software. The current
-working target is Game Boy / Game Boy Color (SM83). NES analysis and native C
-code generation are not yet integrated into the unified build command.
+working target is Game Boy / Game Boy Color (SM83). The experimental NES runtime
+is included as a library, but NES native C generation is not yet integrated into
+the unified build command.
 
 ## Build the compiler
 
 Requirements: CMake 3.16+, a C11 compiler, and a C++17 compiler.
 
-\`\`\`sh
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-\`\`\`
+```
 
 The build produces:
 
-- \`build/n0rec-build\` — unified compiler command (GB/GBC backend at present).
-- \`build/n0rec-gb\` — compatibility name for the GB compiler.
-- \`build/libn0rec-ir.a\` — architecture-neutral C11 intermediate representation.
+- `build/n0rec-build` — unified compiler command (GB/GBC backend at present).
+- `build/n0rec-gb` — compatibility name for the GB compiler.
+- `build/n0rec-romtool` — ROM inspection, text scanning, byte replacement, and IPS patching.
+- `build/n0rec-romtool-gui` — Qt6 GUI, when Qt6 Widgets is installed.
+- `build/libn0rec-ir.a` — architecture-neutral C11 intermediate representation.
+- `build/libn0rec-nes-runtime.a` — experimental NROM-focused NES runtime library.
+
+The ROMTool GUI can be disabled with `-DN0REC_BUILD_ROMTOOL_GUI=OFF`. The
+compiler and CLI tools do not require Qt6.
 
 ## Compile a Game Boy ROM
 
 Both argument orders are accepted:
 
-\`\`\`sh
+```sh
 build/n0rec-build --target gb -o out game.gb
 # or
 build/n0rec-build game.gb -o out --target gb
 cmake -S out -B out/build -DN0REC_FRONTEND=headless
 cmake --build out/build --parallel
 out/build/game game.gb
-\`\`\`
+```
 
 Targets:
 
-- \`gb\`: DMG / monochrome build.
-- \`gbc\`: Game Boy Color build. Color is used when supported by the ROM; regular
+- `gb`: DMG / monochrome build.
+- `gbc`: Game Boy Color build. Color is used when supported by the ROM; regular
   Game Boy software uses the configured DMG palettes.
 
 The target must be explicit. The compiler does not silently infer it from the
-ROM header.
+ROM header. `--target nes` currently returns an explicit not-implemented error.
 
 ## Output styles
 
-- \`--style functions\` (default): legacy function-oriented C output. ROM code is
+- `--style functions` (default): legacy function-oriented C output. ROM code is
   grouped into functions around discovered call targets. Functions return the
   address at which execution should continue; intra-function control flow may
-  use \`goto\` labels.
-- \`--style flat\`: legacy single-dispatch \`gb_run()\` output using labels and
-  \`goto\`.
-- \`--style macroC\`: compatibility alias for \`flat\`. It is not yet a separate
+  use `goto` labels.
+- `--style flat`: legacy single-dispatch `gb_run()` output using labels and
+  `goto`.
+- `--style macroC`: compatibility alias for `flat`. It is not yet a separate
   low-level code-generation backend.
-  
-Structured Humanized C with reconstructed \`if\`, \`while\`, \`for\`, and
-\`switch/case\` is planned but is not implemented yet.
 
-## Analysis output
+Structured Humanized C with reconstructed `if`, `while`, `for`, and
+`switch/case` is planned but is not implemented yet.
 
-The GB decoder builds a shared C11 IR containing decoded instructions, basic
+## Analysis and autotracing
+
+The GB decoder populates a shared C11 IR containing decoded instructions, basic
 blocks, typed control-flow edges, and function entry points. The IR is validated
-before code generation.
+before code generation. Its analysis library computes dominators and
+post-dominators, detects natural loops, and identifies simple if/else regions.
 
-Use \`--dump-cfg\` to export the current analysis graph as JSON:
+Use `--dump-cfg` to export the analysis graph as JSON. Add `--autotrace` to
+build a temporary interpreter-only headless project, run nine fixed controller
+input patterns, and merge observed instruction addresses and control-flow edges
+into static discovery. `--trace-frames` controls the number of frames per run
+(default: 60):
 
-\`\`\`sh
-build/n0rec-build --target gb -o out --dump-cfg analysis.json game.gb
-\`\`\`
+```sh
+build/n0rec-build --target gb -o out --autotrace --trace-frames 120 \\
+  --dump-cfg analysis.json game.gb
+```
 
-The IR API is in \`include/n0rec/ir.h\`; its implementation is in \`src/ir.c\`.
-The current GB code emitters still consume the legacy decoder records directly.
-Migrating those emitters to consume the shared IR is a remaining task.
+Autotracing improves path coverage but is not exhaustive; input patterns and
+frame count limit the paths that can be observed.
+
+The IR API is in `include/n0rec/ir.h`; its implementation is in `src/ir.c` and
+`src/analysis.c`. The current GB code emitters still consume the legacy decoder
+records directly. Migrating those emitters to consume the shared IR is a
+remaining task.
 
 ## Generated project frontends
 
 Select the generated project's frontend with
-\`-DN0REC_FRONTEND=<name>\`:
+`-DN0REC_FRONTEND=<name>`:
 
-- \`sdl3\` (default): SDL3 window, input, and audio.
-- \`qt6\`: Qt6 Widgets and QtMultimedia. On first launch, the user selects a ROM;
-  the selected file is copied beside the executable as \`game.gb\`. Save data and
+- `sdl3` (default): SDL3 window, input, and audio.
+- `qt6`: Qt6 Widgets and QtMultimedia. On first launch, the user selects a ROM;
+  the selected file is copied beside the executable as `game.gb`. Save data and
   configuration are stored beside the executable when possible.
-- \`headless\`: no window; intended for automated tests. Supports options such as
-  \`--frames\`, \`--ppm\`, \`--wav\`, and \`--press\`.
+- `headless`: no window; intended for automated tests. Supports options such as
+  `--frames`, `--ppm`, `--wav`, and `--press`.
 
 SDL3 or Qt6 is only required when building the corresponding generated game
 frontend. The compiler itself does not require either GUI framework.
-
 
 ## ROMTool
 
@@ -102,13 +118,14 @@ build/n0rec-romtool ips-apply original.gb change.ips -o patched.gb
 When Qt6 Widgets is installed, CMake also builds `n0rec-romtool-gui`. The GUI
 provides ROM header inspection/editing, printable-string scanning, a paged hex
 editor, and raw GB/GBC or NES 2bpp tile-pattern preview with PNG export. The
-Tiles tab is a static ROM-data viewer, not a live emulator VRAM debugger; game-
-specific compressed graphics and palette/resource decoding remain future work.
+Tiles tab is a static ROM-data viewer, not a live emulator VRAM debugger;
+game-specific compressed graphics and palette/resource decoding remain future
+work.
 
 ## ROM handling
 
 The ROM is supplied by the user and is not included in this repository.
-\`--embed-rom\` embeds the supplied ROM into the generated executable. Do not
+`--embed-rom` embeds the supplied ROM into the generated executable. Do not
 redistribute such an executable unless you have the rights to redistribute the
 embedded ROM.
 
@@ -116,23 +133,28 @@ embedded ROM.
 
 - GB/GBC: the existing SM83 decoder, interpreter fallback, and generated C
   runtime are retained from the baseline implementation.
-- Shared IR: C11 data model, allocation helpers, graph validation, GB population,
-  and JSON CFG export are implemented.
-- NES: no native C project generation through \`n0rec-build\` yet.
-- Humanized C: structured control-flow reconstruction is not implemented.
-- Runtime-guided multi-run discovery: interpreter-only runs collect executed addresses and observed edges; the current implementation uses nine fixed controller patterns and is not exhaustive.
-- ROMTool: the CLI inspector/IPS tool and optional Qt6 GUI are implemented; live VRAM and game-specific resource decoding are not.
+- Shared IR: C11 data model, graph validation, GB population, JSON CFG export,
+  dominator/post-dominator analysis, natural-loop detection, and simple if/else
+  region detection are implemented.
+- GB autotracing: nine interpreter-only runs collect executed addresses and
+  observed edges; this is a fixed-pattern approximation, not exhaustive search.
+- NES: an experimental NROM-focused C runtime library and synthetic runtime
+  test exist. Native C project generation through `n0rec-build` is not
+  implemented; mapper coverage and CPU/PPU accuracy are limited.
+- Humanized C: structured control-flow code generation is not implemented.
+- ROMTool: CLI inspector/IPS tools and optional Qt6 GUI are implemented; live
+  VRAM inspection and game-specific resource decoding are not.
 - Real-game compatibility has not been established by the current CI workflow.
-  CI builds the compiler and optional Qt6 ROMTool, tests the IR and ROMTool CLI,
-  creates synthetic GB/NES fixtures, tests the NES runtime, generates GB and GBC
-  headless projects, builds them, and launches the GB smoke project.
+  CI builds the compiler and Qt6 ROMTool, tests the IR and ROMTool CLI, creates
+  synthetic GB/NES fixtures, tests the NES runtime, generates GB/GBC headless
+  projects, runs GB autotracing, and launches the generated GB smoke project.
 
 ## Tests
 
-\`\`\`sh
+```sh
 ctest --test-dir build --output-on-failure
-\`\`\`
+```
 
 The optional Blargg CPU instruction test script is
-\`tests/run_blargg.sh /path/to/cpu_instrs/individual\`. The external ROM test
+`tests/run_blargg.sh /path/to/cpu_instrs/individual`. The external ROM test
 suite must be provided separately and must not be committed to this repository.
