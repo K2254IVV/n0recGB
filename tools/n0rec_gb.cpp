@@ -796,7 +796,6 @@ static bool run_command(const string &command) {
 static bool collect_gb_autotrace(const char *self_path, const string &rom_path,
                                  const string &target, int frames,
                                  std::vector<std::pair<int, int>> &out_seeds) {
-    namespace fs = std::filesystem;
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path work = fs::temp_directory_path() / ("n0rec-autotrace-" + std::to_string(stamp));
     const fs::path project = work / "project";
