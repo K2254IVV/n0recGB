@@ -955,17 +955,17 @@ struct RuntimeTrace {
 
 static string shell_quote(const string &value) {
 #ifdef _WIN32
-    string quoted = "\\"";
+    string quoted = "\"";
     for (char c : value) {
-        if (c == '"') quoted += "\\\\\\"";
+        if (c == '"') quoted += "\\\"";
         else quoted += c;
     }
-    quoted += "\\"";
+    quoted += "\"";
     return quoted;
 #else
     string quoted = "'";
     for (char c : value) {
-        if (c == '\'') quoted += "'\\\\''";
+        if (c == '\'') quoted += "'\\''";
         else quoted += c;
     }
     quoted += "'";
@@ -1054,17 +1054,17 @@ static bool run_autotrace(const Rom &rom, const fs::path &runtime,
                 std::ifstream input(seed_file);
                 string line;
                 while (std::getline(input, line)) {
-                    int bank = 0, address = 0;
+                    unsigned int bank = 0, address = 0;
                     if (sscanf(line.c_str(), "%x:%x", &bank, &address) == 2)
-                        unique_seeds.insert({bank, address});
+                        unique_seeds.insert({(int)bank, (int)address});
                 }
             }
             {
                 std::ifstream input(edge_file);
                 string line;
                 while (std::getline(input, line)) {
-                    int from_bank = 0, from_address = 0;
-                    int to_bank = 0, to_address = 0;
+                    unsigned int from_bank = 0, from_address = 0;
+                    unsigned int to_bank = 0, to_address = 0;
                     if (sscanf(line.c_str(), "EDGE %x:%x %x:%x",
                                &from_bank, &from_address,
                                &to_bank, &to_address) == 4) {
