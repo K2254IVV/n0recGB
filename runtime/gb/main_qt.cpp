@@ -1,6 +1,6 @@
-// N0Rec / GB: фронтенд на Qt6 (Widgets + Multimedia). Собирается флагом -DN0REC_FRONTEND=qt6.
-// Первый запуск: диалог выбора ROM -> ROM копируется рядом с игрой (game.gb), потом диалога нет.
-// Рядом лежат: game.gb, game.sav, config.ini. Папка: рядом с exe, а если туда нельзя писать - AppData.
+// N0Rec / GB: Qt 6 frontend (Widgets + Multimedia). Build with -DN0REC_FRONTEND=qt6.
+// First launch: choose a ROM in a dialog; it is copied beside the game as game.gb, and the dialog is not shown again.
+// game.gb, game.sav, and config.ini are stored beside the executable, or in AppData when that directory is not writable.
 #include <QApplication>
 #include <QAudioFormat>
 #include <QAudioSink>
@@ -57,14 +57,14 @@ static uint32_t crc32_of(const QByteArray &d) {
     return c ^ 0xFFFFFFFFu;
 }
 
-// ---------------- звук: кольцевой буфер + pull-устройство ----------------
+// ---------------- Audio: ring buffer and pull device ----------------
 static QMutex g_amtx;
 static std::vector<int16_t> g_audio;
 static void audio_push(int16_t l, int16_t r) {
     QMutexLocker lk(&g_amtx);
     g_audio.push_back(l);
     g_audio.push_back(r);
-    size_t cap = (size_t)gb_cfg.sample_rate * 2 / 5 * 2; // не больше 0.4 с задержки
+    size_t cap = (size_t)gb_cfg.sample_rate * 2 / 5 * 2; // Keep audio latency below 0.4 seconds.
     if (g_audio.size() > cap) g_audio.erase(g_audio.begin(), g_audio.begin() + (g_audio.size() - cap));
 }
 class AudioPull : public QIODevice {
@@ -80,16 +80,16 @@ public:
     qint64 bytesAvailable() const override { return 1 << 16; }
 };
 
-// ---------------- экран ----------------
+// ---------------- Display ----------------
 static QMutex g_imtx;
 static QImage g_img;
 static std::atomic<int> g_quit{0};
 static std::atomic<bool> g_linear{false};
-static std::atomic<uint64_t> g_mapdown{0}; // бит на каждую привязку клавиша->действие
+static std::atomic<uint64_t> g_mapdown{0}; // One bit per key-to-action binding.
 struct KeyMap { int key; int act; };
-static std::vector<KeyMap> g_keymap;       // не больше 64 штук
+static std::vector<KeyMap> g_keymap;       // At most 64 bindings.
 
-static double aspect_ratio() { // отношение ширины к высоте кадра; 0 = растянуть на всё окно
+static double aspect_ratio() { // Frame width-to-height ratio; 0 means stretch to fill the window.
     const char *a = gb_cfg.aspect;
     int w = 0, h = 0;
     if (sscanf(a, "%d:%d", &w, &h) == 2 && w > 0 && h > 0) return (double)w / h;
@@ -115,7 +115,7 @@ protected:
             int s = std::max(1, std::min(width() / 160, height() / 144));
             r = QRect((width() - 160 * s) / 2, (height() - 144 * s) / 2, 160 * s, 144 * s);
         } else {
-            double ar = mode == "fit" ? 160.0 / 144.0 : aspect_ratio(); // W:H - картинка растягивается до этого формата
+            double ar = mode == "fit" ? 160.0 / 144.0 : aspect_ratio(); // W:H stretches the image to the requested aspect ratio.
             double s = std::min(width() / ar, (double)height());
             int w = (int)(s * ar), h = (int)s;
             r = QRect((width() - w) / 2, (height() - h) / 2, w, h);
@@ -138,7 +138,7 @@ public:
 };
 static Screen *g_screen;
 
-// ---------------- платформенные хуки для рантайма (вызываются из потока эмуляции) ----------------
+// ---------------- Runtime platform hooks (called from the emulation thread) ----------------
 extern "C" void gb_platform_frame(void) {
     static uint32_t big[GB_BUF_PIXELS];
     static auto next = std::chrono::steady_clock::now();
@@ -148,7 +148,7 @@ extern "C" void gb_platform_frame(void) {
     frames++;
     const bool was_skipped = gb_skip_render != 0;
 
-    // действия из состояния клавиш
+    // Actions derived from the current key state.
     uint64_t md = g_mapdown.load();
     int act[GB_ACT_COUNT] = {0};
     for (size_t i = 0; i < g_keymap.size(); i++) if (md >> i & 1) act[g_keymap[i].act] = 1;
@@ -181,7 +181,7 @@ extern "C" void gb_platform_frame(void) {
     if (ff || gb_cfg.speed != 100) { QMutexLocker lk(&g_amtx); g_audio.clear(); }
 
     if (g_quit.load() || (gb_max_frames && frames >= gb_max_frames)) {
-        if (const char *sp2 = getenv("N0REC_QT_SHOT")) /* отладка: скриншот окна */
+        if (const char *sp2 = getenv("N0REC_QT_SHOT")) /* Debug: capture a window screenshot. */
             QMetaObject::invokeMethod(g_screen, [sp2] { g_screen->grab().save(QString::fromUtf8(sp2)); }, Qt::BlockingQueuedConnection);
         gb_shutdown(0);
     }
@@ -201,19 +201,19 @@ extern "C" void gb_platform_frame(void) {
         gb_skip_render = (frames & 7) != 0;
     }
 }
-// gb_shutdown() уже сохранил .sav; завершаем процесс жёстко, чтобы не гонять деструкторы Qt из потока эмуляции
+// gb_shutdown() has already saved the .sav file; terminate directly to avoid running Qt destructors from the emulation thread.
 extern "C" void gb_platform_quit(void) { fflush(stdout); fflush(stderr); std::_Exit(0); }
 
 class EmuThread : public QThread { void run() override { gb_run(); } };
 
-// ---------------- выбор/копирование ROM ----------------
-// Диалог "Choose a path to ROM…": поле пути + Browse… + OK. После OK ROM копируется в game.gb и больше не спрашивается.
+// ---------------- ROM selection and copying ----------------
+// The Choose a ROM dialog provides a path field, Browse, and OK. After confirmation, the ROM is copied to game.gb and is not requested again.
 static QString ask_rom_path() {
     QDialog dlg;
     dlg.setWindowTitle(QObject::tr("Choose a path to ROM…"));
     dlg.setMinimumWidth(480);
     auto *lay = new QVBoxLayout(&dlg);
-    lay->addWidget(new QLabel(QObject::tr("Укажи ROM игры (нужен один раз, потом он копируется рядом с игрой):")));
+    lay->addWidget(new QLabel(QObject::tr("Select the game ROM (required once; it is then copied beside the game):")));
     auto *row = new QHBoxLayout;
     auto *edit = new QLineEdit;
     auto *browse = new QPushButton(QObject::tr("Browse…"));
@@ -226,7 +226,7 @@ static QString ask_rom_path() {
     QObject::connect(edit, &QLineEdit::textChanged, [&](const QString &t) { bb->button(QDialogButtonBox::Ok)->setEnabled(QFileInfo(t).isFile()); });
     QObject::connect(browse, &QPushButton::clicked, [&] {
         QString f = QFileDialog::getOpenFileName(&dlg, QObject::tr("ROM"), QStandardPaths::writableLocation(QStandardPaths::HomeLocation),
-                                                 QObject::tr("Game Boy ROM (*.gb *.gbc *.bin);;Все файлы (*)"));
+                                                 QObject::tr("Game Boy ROM (*.gb *.gbc *.bin);;All files (*)"));
         if (!f.isEmpty()) edit->setText(f);
     });
     QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -241,20 +241,20 @@ static bool pick_rom(const QString &dst, const QString &preset) {
         if (src.isEmpty()) src = ask_rom_path();
         if (src.isEmpty()) return false;
         QFile f(src);
-        if (!f.open(QIODevice::ReadOnly)) { QMessageBox::warning(nullptr, "N0Rec", QObject::tr("Не могу открыть файл")); src.clear(); continue; }
+        if (!f.open(QIODevice::ReadOnly)) { QMessageBox::warning(nullptr, "N0Rec", QObject::tr("Cannot open file")); src.clear(); continue; }
         QByteArray d = f.readAll();
         f.close();
         if (crc32_of(d) != GEN_ROM_CRC32) {
             auto a = QMessageBox::question(nullptr, "N0Rec",
-                QObject::tr("Этот ROM отличается от того, из которого сделана рекомпиляция (CRC32 %1, нужен %2).\n"
-                            "Игра может работать неправильно. Использовать всё равно?")
+                QObject::tr("This ROM differs from the image used for recompilation (CRC32 %1; expected %2).\n"
+                            "The game may not work correctly. Use this ROM anyway?")
                     .arg(crc32_of(d), 8, 16, QChar('0')).arg(GEN_ROM_CRC32, 8, 16, QChar('0')));
             if (a != QMessageBox::Yes) { src.clear(); if (!preset.isEmpty()) return false; continue; }
         }
         QFile::remove(dst);
         QFile out(dst);
         if (!out.open(QIODevice::WriteOnly) || out.write(d) != d.size()) {
-            QMessageBox::critical(nullptr, "N0Rec", QObject::tr("Не удалось сохранить ROM в %1").arg(dst));
+            QMessageBox::critical(nullptr, "N0Rec", QObject::tr("Could not save ROM to %1").arg(dst));
             return false;
         }
         return true;
@@ -278,7 +278,7 @@ int main(int argc, char **argv) {
         char parts[8][32];
         int n = gb_bind_split(gb_cfg.binds[a], parts, 8);
         for (int i = 0; i < n; i++) {
-            if (!strncmp(parts[i], "Pad:", 4)) continue; // геймпад только в SDL-версии
+            if (!strncmp(parts[i], "Pad:", 4)) continue; // Gamepad input is available only in the SDL frontend.
             QKeySequence ks(QString::fromUtf8(parts[i]));
             if (ks.isEmpty() || g_keymap.size() >= 64) continue;
             g_keymap.push_back({(int)ks[0].key(), a});
@@ -314,14 +314,14 @@ int main(int argc, char **argv) {
         }
     }
     QFile rf(romPath);
-    if (!rf.open(QIODevice::ReadOnly)) { QMessageBox::critical(nullptr, "N0Rec", QObject::tr("Не могу прочитать %1").arg(romPath)); return 1; }
+    if (!rf.open(QIODevice::ReadOnly)) { QMessageBox::critical(nullptr, "N0Rec", QObject::tr("Cannot read %1").arg(romPath)); return 1; }
     QByteArray rom = rf.readAll();
     rf.close();
     if (!gb_load_rom_mem((const uint8_t *)rom.constData(), (size_t)rom.size(), savPath.toUtf8().constData())) return 1;
 #endif
     gb_reset();
 
-    // звук
+    // Audio.
     AudioPull pull;
     QAudioSink *sink = nullptr;
     if (gb_cfg.audio_on && !QMediaDevices::defaultAudioOutput().isNull()) {
@@ -342,9 +342,9 @@ int main(int argc, char **argv) {
     win.setCentralWidget(g_screen);
     win.resize((int)(144 * aspect_ratio() * gb_cfg.win_scale + 0.5), 144 * gb_cfg.win_scale);
     if (gb_cfg.borderless) win.setWindowFlag(Qt::FramelessWindowHint, true);
-    QMenu *mf = win.menuBar()->addMenu(QObject::tr("Файл"));
+    QMenu *mf = win.menuBar()->addMenu(QObject::tr("File"));
 #ifndef N0REC_EMBED_ROM
-    mf->addAction(QObject::tr("Заменить ROM…"), [&] {
+    mf->addAction(QObject::tr("Replace ROM…"), [&] {
         if (pick_rom(romPath, QString())) {
             gb_save();
             QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
@@ -352,9 +352,9 @@ int main(int argc, char **argv) {
         }
     });
 #endif
-    mf->addAction(QObject::tr("Выход"), [&] { g_quit = 1; });
-    QMenu *mv = win.menuBar()->addMenu(QObject::tr("Вид"));
-    mv->addAction(QObject::tr("Полный экран (F11)"), [&] { win.isFullScreen() ? win.showNormal() : win.showFullScreen(); });
+    mf->addAction(QObject::tr("Exit"), [&] { g_quit = 1; });
+    QMenu *mv = win.menuBar()->addMenu(QObject::tr("View"));
+    mv->addAction(QObject::tr("Fullscreen (F11)"), [&] { win.isFullScreen() ? win.showNormal() : win.showFullScreen(); });
     if (gb_cfg.fullscreen) win.showFullScreen(); else win.show();
     g_screen->setFocus();
 
