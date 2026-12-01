@@ -123,8 +123,9 @@ embedded ROM.
 - Runtime-guided multi-run discovery: not integrated into this baseline branch.
 - ROMTool: the CLI inspector/IPS tool and optional Qt6 GUI are implemented; live VRAM and game-specific resource decoding are not.
 - Real-game compatibility has not been established by the current CI workflow.
-  CI builds the compiler, tests the IR, creates a synthetic GB ROM, generates a
-  headless game project, builds it, and launches it for a smoke test.
+  CI builds the compiler and optional Qt6 ROMTool, tests the IR and ROMTool CLI,
+  creates synthetic GB/NES fixtures, tests the NES runtime, generates GB and GBC
+  headless projects, builds them, and launches the GB smoke project.
 
 ## Tests
 
