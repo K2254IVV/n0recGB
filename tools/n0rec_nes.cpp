@@ -111,7 +111,7 @@ static void init_ops() {
     F(0x10,"BPL","rel","branch"); O(0x11,"ORA","indy"); O(0x15,"ORA","zpx"); O(0x16,"ASL","zpx"); O(0x18,"CLC"); O(0x19,"ORA","absy"); O(0x1d,"ORA","absx"); O(0x1e,"ASL","absx");
     F(0x20,"JSR","abs","call"); O(0x21,"AND","indx"); O(0x24,"BIT","zp"); O(0x25,"AND","zp"); O(0x26,"ROL","zp"); O(0x28,"PLP"); O(0x29,"AND","imm"); O(0x2a,"ROL","acc"); O(0x2c,"BIT","abs"); O(0x2d,"AND","abs"); O(0x2e,"ROL","abs");
     F(0x30,"BMI","rel","branch"); O(0x31,"AND","indy"); O(0x35,"AND","zpx"); O(0x36,"ROL","zpx"); O(0x38,"SEC"); O(0x39,"AND","absy"); O(0x3d,"AND","absx"); O(0x3e,"ROL","absx");
-    F(0x40,"RTI","imp","ret"); O(0x41,"EOR","indx"); O(0x45,"EOR","zp"); O(0x46,"LSR","zp"); O(0x48,"PHA"); O(0x49,"EOR","imm"); O(0x4a,"LSR","acc"); F(0x4c,"JMP","abs","jmp"); O(0x4d,"EOR","abs"); O(0x4e,"EOR","abs");
+    F(0x40,"RTI","imp","ret"); O(0x41,"EOR","indx"); O(0x45,"EOR","zp"); O(0x46,"LSR","zp"); O(0x48,"PHA"); O(0x49,"EOR","imm"); O(0x4a,"LSR","acc"); F(0x4c,"JMP","abs","jmp"); O(0x4d,"EOR","abs"); O(0x4e,"LSR","abs");
     F(0x50,"BVC","rel","branch"); O(0x51,"EOR","indy"); O(0x55,"EOR","zpx"); O(0x56,"LSR","zpx"); O(0x58,"CLI"); O(0x59,"EOR","absy"); O(0x5d,"EOR","absx"); O(0x5e,"LSR","absx");
     F(0x60,"RTS","imp","ret"); O(0x61,"ADC","indx"); O(0x65,"ADC","zp"); O(0x66,"ROR","zp"); O(0x68,"PLA"); O(0x69,"ADC","imm"); O(0x6a,"ROR","acc"); F(0x6c,"JMP","ind","jmp-indirect"); O(0x6d,"ADC","abs"); O(0x6e,"ROR","abs");
     F(0x70,"BVS","rel","branch"); O(0x71,"ADC","indy"); O(0x75,"ADC","zpx"); O(0x76,"ROR","zpx"); O(0x78,"SEI"); O(0x79,"ADC","absy"); O(0x7d,"ADC","absx"); O(0x7e,"ROR","absx");
@@ -122,7 +122,7 @@ static void init_ops() {
     O(0xc0,"CPY","imm"); O(0xc1,"CMP","indx"); O(0xc4,"CPY","zp"); O(0xc5,"CMP","zp"); O(0xc6,"DEC","zp"); O(0xc8,"INY"); O(0xc9,"CMP","imm"); O(0xca,"DEX"); O(0xcc,"CPY","abs"); O(0xcd,"CMP","abs"); O(0xce,"DEC","abs");
     F(0xd0,"BNE","rel","branch"); O(0xd1,"CMP","indy"); O(0xd5,"CMP","zpx"); O(0xd6,"DEC","zpx"); O(0xd8,"CLD"); O(0xd9,"CMP","absy"); O(0xdd,"CMP","absx"); O(0xde,"DEC","absx");
     O(0xe0,"CPX","imm"); O(0xe1,"SBC","indx"); O(0xe4,"CPX","zp"); O(0xe5,"SBC","zp"); O(0xe6,"INC","zp"); O(0xe8,"INX"); O(0xe9,"SBC","imm"); O(0xea,"NOP"); O(0xec,"CPX","abs"); O(0xed,"SBC","abs"); O(0xee,"INC","abs");
-    F(0xf0,"BEQ","rel","branch"); O(0xf1,"SBC","indy"); O(0xf5,"SBC","zpx"); O(0xf6,"SBC","zpx"); O(0xf8,"SED"); O(0xf9,"SBC","absy"); O(0xfd,"SBC","absx"); O(0xfe,"INC","absx");
+    F(0xf0,"BEQ","rel","branch"); O(0xf1,"SBC","indy"); O(0xf5,"SBC","zpx"); O(0xf6,"INC","zpx"); O(0xf8,"SED"); O(0xf9,"SBC","absy"); O(0xfd,"SBC","absx"); O(0xfe,"INC","absx");
 #undef O
 #undef F
 }
