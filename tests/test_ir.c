@@ -62,6 +62,37 @@ int main(void) {
     CHECK(!n0rec_ir_validate(NULL, error, sizeof(error)));
     CHECK(strcmp(error, "program is null") == 0);
 
+
+    {
+        N0RecProgram graph;
+        N0RecBlock data_block = {0, 0, 0, 0, N0REC_BLOCK_DATA};
+        N0RecDominators dominators;
+        N0RecLoopSet loops;
+        N0RecEdge edges[] = {
+            {0, 1, N0REC_EDGE_FALLTHROUGH, N0REC_CONDITION_ALWAYS},
+            {1, 2, N0REC_EDGE_FALLTHROUGH, N0REC_CONDITION_ALWAYS},
+            {2, 1, N0REC_EDGE_BRANCH, N0REC_CONDITION_NOT_ZERO},
+            {2, 3, N0REC_EDGE_FALLTHROUGH, N0REC_CONDITION_ZERO}
+        };
+        n0rec_ir_init(&graph, N0REC_ARCH_GB);
+        for (int i = 0; i < 4; ++i)
+            CHECK(n0rec_ir_add_block(&graph, &data_block, NULL));
+        for (size_t i = 0; i < sizeof(edges) / sizeof(edges[0]); ++i)
+            CHECK(n0rec_ir_add_edge(&graph, &edges[i]));
+        CHECK(n0rec_ir_compute_dominators(&graph, 0, &dominators));
+        CHECK(n0rec_ir_dominates(&dominators, 0, 3));
+        CHECK(n0rec_ir_dominates(&dominators, 1, 2));
+        CHECK(!n0rec_ir_dominates(&dominators, 2, 1));
+        CHECK(n0rec_ir_find_natural_loops(&graph, &dominators, &loops));
+        CHECK(loops.count == 1);
+        CHECK(loops.items[0].header == 1);
+        CHECK(loops.items[0].latch == 2);
+        CHECK(loops.items[0].block_count == 2);
+        n0rec_ir_free_loops(&loops);
+        n0rec_ir_free_dominators(&dominators);
+        n0rec_ir_free(&graph);
+    }
+
     n0rec_ir_free(&program);
     puts("n0rec IR tests passed");
     return 0;

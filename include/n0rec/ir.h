@@ -131,6 +131,36 @@ bool n0rec_ir_validate(const N0RecProgram *program,
                        char *error,
                        size_t error_capacity);
 
+typedef struct {
+    size_t block_count;
+    size_t word_count;
+    uint64_t *bits;
+} N0RecDominators;
+
+typedef struct {
+    uint32_t header;
+    uint32_t latch;
+    uint32_t *blocks;
+    size_t block_count;
+} N0RecNaturalLoop;
+
+typedef struct {
+    N0RecNaturalLoop *items;
+    size_t count;
+} N0RecLoopSet;
+
+bool n0rec_ir_compute_dominators(const N0RecProgram *program,
+                                 uint32_t entry_block,
+                                 N0RecDominators *result);
+void n0rec_ir_free_dominators(N0RecDominators *dominators);
+bool n0rec_ir_dominates(const N0RecDominators *dominators,
+                        uint32_t dominator,
+                        uint32_t block);
+bool n0rec_ir_find_natural_loops(const N0RecProgram *program,
+                                 const N0RecDominators *dominators,
+                                 N0RecLoopSet *result);
+void n0rec_ir_free_loops(N0RecLoopSet *loops);
+
 #ifdef __cplusplus
 }
 #endif

@@ -10,7 +10,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-add_library(n0rec-ir STATIC src/ir.c)
+add_library(n0rec-ir STATIC src/ir.c src/analysis.c)
 target_include_directories(n0rec-ir PUBLIC include)
 if(MSVC)
   target_compile_options(n0rec-ir PRIVATE /W4)
