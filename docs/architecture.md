@@ -44,6 +44,8 @@ grow, so consumers must retain indices rather than pointers across additions.
 The GB decoder populates and validates this IR, and the compiler can export its
 CFG and analysis results as JSON. The GB emitters use the IR for instruction
 inventory and ordering, while opcode-specific C bodies and some control-flow
-details still come from legacy SM83 decoder records. NES native C code
-generation and structured Humanized C emission are not yet implemented. The experimental NES runtime is
+details still come from legacy SM83 decoder records. NES native C code generation is not yet implemented. An experimental
+Humanized C emitter now emits a structured dispatch loop, conditional if/else
+branches, and simple self-loop while-loops. General multi-block loop recovery,
+inferred for-loops, and jump-table switch reconstruction remain unfinished. The experimental NES runtime is
 currently a reusable library, not a separate user-facing emulator product.

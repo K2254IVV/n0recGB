@@ -59,8 +59,11 @@ ROM header. `--target nes` currently returns an explicit not-implemented error.
 - `--style macroC`: compatibility alias for `flat`. It is not yet a separate
   low-level code-generation backend.
 
-Structured Humanized C with reconstructed `if`, `while`, `for`, and
-`switch/case` is planned but is not implemented yet.
+`--style humanized` (aliases: `dragon`, `master`) is an experimental IR-backed
+C emitter. It uses a `for (;;)` dispatch loop and `switch/case`, emits
+conditional branches as `if/else`, and converts simple self-loops into `while`
+loops. Multi-block loop reconstruction, inferred `for` loops, and switch
+recovery from jump tables are not implemented yet.
 
 ## Analysis and autotracing
 
@@ -142,7 +145,7 @@ embedded ROM.
 - NES: an experimental NROM-focused C runtime library and synthetic runtime
   test exist. Native C project generation through `n0rec-build` is not
   implemented; mapper coverage and CPU/PPU accuracy are limited.
-- Humanized C: structured control-flow code generation is not implemented.
+- Humanized C: experimental structured dispatcher is implemented and tested; multi-block loop reconstruction, inferred `for` loops, and jump-table `switch` recovery remain unfinished.
 - ROMTool: CLI inspector/IPS tools and optional Qt6 GUI are implemented; live
   VRAM inspection and game-specific resource decoding are not.
 - Real-game compatibility has not been established by the current CI workflow.
