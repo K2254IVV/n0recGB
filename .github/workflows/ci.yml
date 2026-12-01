@@ -35,6 +35,10 @@ jobs:
           test -x /tmp/n0rec-qt-build/game
           test -x /tmp/n0rec-qt-build/game-runtime
 
+          build/n0rec-build --target gb -o /tmp/n0rec-macroc --style macroc /tmp/n0rec-fixture.gb
+          cmake -S /tmp/n0rec-macroc -B /tmp/n0rec-macroc-build -DN0REC_FRONTEND=headless -DN0REC_BUILD_LAUNCHER=OFF
+          cmake --build /tmp/n0rec-macroc-build --parallel 2
+
           build/n0rec-gb /tmp/n0rec-fixture.gb -o /tmp/n0rec-static --target gb --no-interpreter
           ! grep -q 'gb_interp.c' /tmp/n0rec-static/CMakeLists.txt
           test ! -f /tmp/n0rec-static/gb_interp.c
