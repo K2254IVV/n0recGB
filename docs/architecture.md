@@ -41,7 +41,9 @@ grow, so consumers must retain indices rather than pointers across additions.
 
 The GB decoder now populates and validates this IR, and the compiler can export
 its CFG as JSON. The shared IR library also computes dominator sets and detects
-natural loops from back-edges. The existing GB code emitters still consume legacy decoder
+natural loops from back-edges, and simple if/else regions from branch edges and
+post-dominators. These region descriptors are analysis output; the current GB
+C emitters do not yet consume them. The existing GB code emitters still consume legacy decoder
 records directly. NES native C code generation is not yet implemented. Those
 are follow-up integration stages; this document describes the intended
 boundary, not a claim that every stage is complete.

@@ -485,6 +485,20 @@ static string emit_ir_json(const N0RecProgram &program) {
     auto w = [&](const string &line) { output += line; output += '\n'; };
     const char *arch = program.arch == N0REC_ARCH_NES ? "nes" :
                        program.arch == N0REC_ARCH_GBC ? "gbc" : "gb";
+    N0RecDominators dominators{};
+    N0RecDominators postdominators{};
+    N0RecLoopSet loops{};
+    N0RecIfRegionSet if_regions{};
+    const uint32_t entry = program.function_count
+        ? program.functions[0].entry_block : 0;
+    const bool have_dominators = program.block_count &&
+        n0rec_ir_compute_dominators(&program, entry, &dominators);
+    if (have_dominators)
+        (void)n0rec_ir_find_natural_loops(&program, &dominators, &loops);
+    const bool have_postdominators = program.block_count &&
+        n0rec_ir_compute_postdominators(&program, &postdominators);
+    if (have_postdominators)
+        (void)n0rec_ir_find_if_regions(&program, &postdominators, &if_regions);
     w("{");
     w(F("  \"architecture\": \"%s\",", arch));
     w("  \"instructions\": [");
@@ -518,8 +532,34 @@ static string emit_ir_json(const N0RecProgram &program) {
             v.name, v.entry_block,
             i + 1 == program.function_count ? "" : ","));
     }
+    w("  ],");
+    w("  \"natural_loops\": [");
+    for (size_t i = 0; i < loops.count; ++i) {
+        const N0RecNaturalLoop &loop = loops.items[i];
+        string members;
+        for (size_t j = 0; j < loop.block_count; ++j) {
+            if (j) members += ", ";
+            members += std::to_string(loop.blocks[j]);
+        }
+        w(F("    {\\\"header\\\": %u, \\\"latch\\\": %u, \\\"blocks\\\": [%s]}%s",
+            loop.header, loop.latch, members.c_str(),
+            i + 1 == loops.count ? "" : ","));
+    }
+    w("  ],");
+    w("  \"if_regions\": [");
+    for (size_t i = 0; i < if_regions.count; ++i) {
+        const N0RecIfRegion &region = if_regions.items[i];
+        w(F("    {\\\"branch\\\": %u, \\\"taken\\\": %u, \\\"fallthrough\\\": %u, \\\"join\\\": %u, \\\"condition\\\": %u}%s",
+            region.branch_block, region.taken_block, region.fallthrough_block,
+            region.join_block, region.condition,
+            i + 1 == if_regions.count ? "" : ","));
+    }
     w("  ]");
     w("}");
+    n0rec_ir_free_if_regions(&if_regions);
+    n0rec_ir_free_loops(&loops);
+    n0rec_ir_free_dominators(&postdominators);
+    n0rec_ir_free_dominators(&dominators);
     return output;
 }
 
