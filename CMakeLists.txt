@@ -14,6 +14,11 @@ target_compile_definitions(n0rec-gb PRIVATE N0REC_RUNTIME_DIR="${CMAKE_CURRENT_S
 add_executable(n0rec-romtool tools/n0rec_romtool.cpp)
 target_compile_features(n0rec-romtool PRIVATE cxx_std_17)
 
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+add_executable(n0rec-romtool-gui tools/n0rec_romtool_gui.cpp)
+target_link_libraries(n0rec-romtool-gui PRIVATE Qt6::Widgets)
+target_compile_features(n0rec-romtool-gui PRIVATE cxx_std_17)
+
 add_executable(n0rec-test-fixtures tests/make_fixtures.c)
 
 # NESRuntime is part of the project runtime. n0rec-nes is the ROM analysis/compiler tool.
