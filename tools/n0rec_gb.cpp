@@ -899,7 +899,8 @@ static string emit_c_humanized(const Rom &rom, const N0RecProgram &ir,
 
         w(F("        case 0x%08Xu: { /* block %u, %02X:%04X */",
             block_key, (unsigned)block_index, block.bank, block.address));
-        if (heads.count(block_key)) w(F("            CHK_IRQ(0x%04X);", block.address));
+        if (heads.count(block_key) && !self_loop)
+            w(F("            CHK_IRQ(0x%04X);", block.address));
 
         auto emit_instruction_body = [&](const Ins &instruction) {
             const uint32_t key = KEY(instruction.bank, instruction.addr);
@@ -915,8 +916,11 @@ static string emit_c_humanized(const Rom &rom, const N0RecProgram &ir,
 
         if (self_loop) {
             w("            while (1) {");
+            w(F("                CHK_IRQ(0x%04X);", block.address));
             for (size_t i = 0; i + 1 < instructions.size(); ++i)
                 emit_instruction_body(*instructions[i]);
+            w(F("                TRACE(0x%04X); TICK(%d);",
+                last.addr, last.d.cyc));
             w(F("                if (%s) {", last_flow.cond.c_str()));
             w(F("                    TICK(%d);", last_flow.extra));
             if (!last_flow.pre.empty()) w("                    " + last_flow.pre);
