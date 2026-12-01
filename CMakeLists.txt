@@ -31,6 +31,21 @@ target_compile_definitions(n0rec-build PRIVATE
   N0REC_RUNTIME_DIR="${CMAKE_CURRENT_SOURCE_DIR}/runtime/gb"
 )
 
+add_executable(n0rec-romtool tools/n0rec_romtool.cpp)
+target_compile_features(n0rec-romtool PRIVATE cxx_std_17)
+
+option(N0REC_BUILD_ROMTOOL_GUI "Build the Qt6 ROMTool GUI when Qt6 is available" ON)
+if(N0REC_BUILD_ROMTOOL_GUI)
+  find_package(Qt6 COMPONENTS Widgets QUIET)
+  if(Qt6_FOUND)
+    add_executable(n0rec-romtool-gui tools/n0rec_romtool_gui.cpp)
+    target_link_libraries(n0rec-romtool-gui PRIVATE Qt6::Widgets)
+    target_compile_features(n0rec-romtool-gui PRIVATE cxx_std_17)
+  else()
+    message(STATUS "Qt6 Widgets not found; skipping n0rec-romtool-gui")
+  endif()
+endif()
+
 add_library(n0rec-nes-runtime STATIC runtime/nes/nes.c)
 target_include_directories(n0rec-nes-runtime PUBLIC runtime/nes)
 if(MSVC)
@@ -54,4 +69,5 @@ if(BUILD_TESTING)
   add_executable(n0rec-ir-tests tests/test_ir.c)
   target_link_libraries(n0rec-ir-tests PRIVATE n0rec-ir)
   add_test(NAME n0rec-ir-tests COMMAND n0rec-ir-tests)
+  add_test(NAME n0rec-romtool-selftest COMMAND n0rec-romtool selftest)
 endif()

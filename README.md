@@ -86,6 +86,25 @@ Select the generated project's frontend with
 SDL3 or Qt6 is only required when building the corresponding generated game
 frontend. The compiler itself does not require either GUI framework.
 
+
+## ROMTool
+
+The C++17 command-line tool supports:
+
+```sh
+build/n0rec-romtool inspect game.gb
+build/n0rec-romtool strings game.gb --min-length 5
+build/n0rec-romtool replace game.gb 0x134 OLD NEW -o edited.gb
+build/n0rec-romtool ips-create original.gb edited.gb -o change.ips
+build/n0rec-romtool ips-apply original.gb change.ips -o patched.gb
+```
+
+When Qt6 Widgets is installed, CMake also builds `n0rec-romtool-gui`. The GUI
+provides ROM header inspection/editing, printable-string scanning, a paged hex
+editor, and raw GB/GBC or NES 2bpp tile-pattern preview with PNG export. The
+Tiles tab is a static ROM-data viewer, not a live emulator VRAM debugger; game-
+specific compressed graphics and palette/resource decoding remain future work.
+
 ## ROM handling
 
 The ROM is supplied by the user and is not included in this repository.
@@ -102,7 +121,7 @@ embedded ROM.
 - NES: no native C project generation through \`n0rec-build\` yet.
 - Humanized C: structured control-flow reconstruction is not implemented.
 - Runtime-guided multi-run discovery: not integrated into this baseline branch.
-- ROMTool: the Qt6 ROM editor is not yet part of this branch.
+- ROMTool: the CLI inspector/IPS tool and optional Qt6 GUI are implemented; live VRAM and game-specific resource decoding are not.
 - Real-game compatibility has not been established by the current CI workflow.
   CI builds the compiler, tests the IR, creates a synthetic GB ROM, generates a
   headless game project, builds it, and launches it for a smoke test.
