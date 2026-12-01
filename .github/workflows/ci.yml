@@ -27,6 +27,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: build/n0rec-romtool-gui --smoke-test
+      - name: Qt6 launcher smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: build/n0rec-launcher --smoke-test
       - name: GB compiler smoke test
         shell: bash
         run: |
