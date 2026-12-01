@@ -293,6 +293,24 @@ static void discover(const Rom &rom, const std::vector<std::pair<int, int>> &see
 static int g_target_cgb = 0;
 
 // ---------------------------------------------------------------- shared IR
+static uint8_t ir_condition_code(const string &condition) {
+    if (condition == "!FZ") return N0REC_CONDITION_NOT_ZERO;
+    if (condition == "FZ") return N0REC_CONDITION_ZERO;
+    if (condition == "!FC") return N0REC_CONDITION_NOT_CARRY;
+    if (condition == "FC") return N0REC_CONDITION_CARRY;
+    return N0REC_CONDITION_ALWAYS;
+}
+
+static uint8_t ir_invert_condition(uint8_t condition) {
+    switch (condition) {
+    case N0REC_CONDITION_NOT_ZERO: return N0REC_CONDITION_ZERO;
+    case N0REC_CONDITION_ZERO: return N0REC_CONDITION_NOT_ZERO;
+    case N0REC_CONDITION_NOT_CARRY: return N0REC_CONDITION_CARRY;
+    case N0REC_CONDITION_CARRY: return N0REC_CONDITION_NOT_CARRY;
+    default: return N0REC_CONDITION_ALWAYS;
+    }
+}
+
 static N0RecEdgeKind ir_edge_kind(const Flow &flow) {
     if (flow.kind == "call") return N0REC_EDGE_CALL;
     if (flow.kind == "jmp") return N0REC_EDGE_BRANCH;
@@ -397,13 +415,15 @@ static bool build_ir(const Rom &rom,
         const uint32_t from = (uint32_t)i;
         const Flow &flow = last.d.fl;
 
-        auto add_target_edge = [&](uint32_t target_key, N0RecEdgeKind kind) {
+        auto add_target_edge = [&](uint32_t target_key, N0RecEdgeKind kind,
+                                   uint8_t condition = N0REC_CONDITION_ALWAYS) {
             auto target = block_indices.find(target_key);
             if (target == block_indices.end()) return true;
             N0RecEdge edge{};
             edge.from_block = from;
             edge.to_block = target->second;
             edge.kind = kind;
+            edge.condition = condition;
             return n0rec_ir_add_edge(program, &edge);
         };
 
@@ -419,7 +439,8 @@ static bool build_ir(const Rom &rom,
             }
             if (!flow.term || !flow.cond.empty() || flow.kind == "call") {
                 uint32_t next_key = KEY(last.bank, last.addr + last.d.len);
-                if (!add_target_edge(next_key, N0REC_EDGE_FALLTHROUGH)) {
+                if (!add_target_edge(next_key, N0REC_EDGE_FALLTHROUGH,
+                                     ir_invert_condition(ir_condition_code(flow.cond)))) {
                     error = "unable to append fallthrough edge to shared IR";
                     n0rec_ir_free(program);
                     return false;

@@ -37,6 +37,8 @@ grow, so consumers must retain indices rather than pointers across additions.
 6. Emit either low-level macro-C or structured Humanized C.
 7. Generate a standalone C project and link the selected platform runtime.
 
-The GB compiler is not yet migrated to this IR, and the NES native C backend is
-not yet implemented. Those are follow-up integration stages; this document
-describes the intended boundary, not a claim that every stage is complete.
+The GB decoder now populates and validates this IR, and the compiler can export
+its CFG as JSON. The existing GB code emitters still consume legacy decoder
+records directly. NES native C code generation is not yet implemented. Those
+are follow-up integration stages; this document describes the intended
+boundary, not a claim that every stage is complete.

@@ -54,6 +54,14 @@ typedef struct {
 } N0RecInstruction;
 
 typedef enum {
+    N0REC_CONDITION_ALWAYS = 0,
+    N0REC_CONDITION_NOT_ZERO,
+    N0REC_CONDITION_ZERO,
+    N0REC_CONDITION_NOT_CARRY,
+    N0REC_CONDITION_CARRY
+} N0RecCondition;
+
+typedef enum {
     N0REC_EDGE_FALLTHROUGH = 1,
     N0REC_EDGE_BRANCH,
     N0REC_EDGE_CALL,
