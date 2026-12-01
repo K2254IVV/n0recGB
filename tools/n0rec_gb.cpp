@@ -968,6 +968,7 @@ static string emit_c_humanized(const Rom &rom, const N0RecProgram &ir,
 
     w("        default: PC = pc; gb_interp_step(); pc = PC; continue;");
     w("        }");
+    w("dispatch:;");
     w("    }");
     w("}");
     return output;
