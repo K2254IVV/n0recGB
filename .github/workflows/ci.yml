@@ -24,6 +24,9 @@ jobs:
           QT_QPA_PLATFORM=offscreen build/n0rec-romtool-gui --smoke-test
           build/n0rec-romtool selftest
           build/n0rec-test-fixtures /tmp/n0rec-fixture.gb /tmp/nrom-fixture.nes
+          build/n0rec-build --help | grep -q 'humanized|macroc'
+          if build/n0rec-build --target nes -o /tmp/n0rec-nes-not-ready /tmp/nrom-fixture.nes 2>/tmp/n0rec-nes-backend-error; then exit 1; fi
+          grep -q 'NES static C code generation is not implemented yet' /tmp/n0rec-nes-backend-error
           build/n0rec-romtool strings /tmp/n0rec-fixture.gb --min-length 5 | grep -q 'N0REC!'
           build/n0rec-romtool inspect /tmp/nrom-fixture.nes | grep -q 'mapper: 0'
 
