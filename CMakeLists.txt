@@ -11,6 +11,10 @@ endif()
 add_executable(n0rec-gb tools/n0rec_gb.cpp)
 target_compile_definitions(n0rec-gb PRIVATE N0REC_RUNTIME_DIR="${CMAKE_CURRENT_SOURCE_DIR}/runtime/gb")
 
+# Unified public build command; the current static C backend is GB/GBC.
+add_executable(n0rec-build tools/n0rec_gb.cpp)
+target_compile_definitions(n0rec-build PRIVATE N0REC_RUNTIME_DIR="${CMAKE_CURRENT_SOURCE_DIR}/runtime/gb")
+
 add_executable(n0rec-romtool tools/n0rec_romtool.cpp)
 target_compile_features(n0rec-romtool PRIVATE cxx_std_17)
 
